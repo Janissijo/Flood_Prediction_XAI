@@ -1,4 +1,4 @@
-model,num_features,macro_f1,weighted_f1,risk0_f1,risk1_f1,risk2_f1,risk3_f1,risk0_recall,risk1_recall,risk2_recall,risk3_recall,binary_disaster_precision,binary_disaster_recall,binary_disaster_f1,binary_disaster_pr_auc
-Model A (Baseline: Rainfall + Terrain),10,0.2434,0.9593,0.9735,0.0,0.0,0.0,0.9621,0.0,0.0,0.0,0.0078,0.02,0.0112,0.0188
-Model B (+ Stage 1 LSTM Forecasts),14,0.2429,0.9574,0.9715,0.0,0.0,0.0,0.9586,0.0,0.0,0.0,0.0,0.0,0.0,0.0173
-Model C (Full Model: Rain + LSTM + CWC Rivers),22,0.2556,0.9538,0.9675,0.0357,0.0194,0.0,0.9497,0.0588,0.0833,0.0,0.023,0.08,0.0357,0.0267
+model,num_features,macro_f1,weighted_f1,risk0_f1,risk1_f1,risk2_f1,risk3_f1,risk0_recall,risk1_recall,risk2_recall,risk3_recall,binary_disaster_precision,binary_disaster_recall,binary_disaster_f1,binary_disaster_pr_auc,dedicated_head_recall,dedicated_head_precision,dedicated_head_f1,dedicated_head_pr_auc
+Model A (Baseline: Rain + Terrain),13,0.2456,0.9682,0.9825,0.0,0.0,0.0,0.9796,0.0,0.0,0.0,0.0143,0.02,0.0167,0.0195,0.0,0.0,0.0,0.0186
+Model B (+ Stage 1 LSTM Forecasts),17,0.2436,0.9601,0.9743,0.0,0.0,0.0,0.9636,0.0,0.0,0.0,0.0081,0.02,0.0115,0.0202,0.0,0.0,0.0,0.0182
+Model C (Full Model: Rain + LSTM + CWC Rivers),25,0.2656,0.9507,0.9641,0.0476,0.0508,0.0,0.9417,0.0882,0.25,0.0,0.0483,0.2,0.0778,0.0437,0.22,0.0453,0.0751,0.0471
