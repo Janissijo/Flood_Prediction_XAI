@@ -1,0 +1,4 @@
+split,total_samples,overall_rmse_mm,overall_mae_mm,overall_r2,extreme_days_count,extreme_rmse_mm,extreme_mae_mm
+Train/Val (2018-2019),9814,40.6353,21.2643,0.0694,599,139.4844,128.4857
+Test (2021),5068,31.7361,19.2953,0.1128,182,112.9819,103.3945
+"Overall (2018-2019, 2021)",14882,37.8405,20.5938,0.0803,781,133.7784,122.6386
