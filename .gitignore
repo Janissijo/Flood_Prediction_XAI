@@ -1,0 +1,18 @@
+# Data and large files
+Data/
+audit_downloads/
+*.bak
+*.pptx
+*.pdf
+*.docx
+
+# Python artifacts
+__pycache__/
+*.py[cod]
+*$py.class
+*.ipynb_checkpoints/
+
+# Virtual environment & IDE
+venv/
+.env
+.vscode/
