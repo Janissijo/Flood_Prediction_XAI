@@ -174,6 +174,7 @@ def load_test_features_and_metadata():
     )
 
     df_topo = pd.read_csv(os.path.join(BASE_DIR, "Data", "kerala_districts_fixed_topographic_features.csv"))
+    df_topo["ADM2_NAME"] = df_topo["ADM2_NAME"].replace({"Pattanamtitta": "Pathanamthitta"})
     return df_test, df_hz_preds, df_topo, dist_rain_stats
 
 

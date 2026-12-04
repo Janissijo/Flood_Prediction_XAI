@@ -1,0 +1,739 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Kerala Flood Hazard Feasibility Study (2018–2021)</title>
+  <style>
+    :root {
+      --bg: #f8fafc;
+      --card: #ffffff;
+      --border: #e2e8f0;
+      --text: #0f172a;
+      --muted: #475569;
+      --accent: #1d4ed8;
+      --accent-soft: #eff6ff;
+      --danger: #dc2626;
+      --danger-soft: #fef2f2;
+      --warn: #d97706;
+      --ok: #059669;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+    }
+    .container {
+      max-width: 1180px;
+      margin: 0 auto;
+      padding: 16px;
+    }
+    header {
+      background: linear-gradient(135deg, #0f172a, #1e3a8a);
+      color: #fff;
+      padding: 20px 16px;
+      border-bottom: 3px solid #3b82f6;
+    }
+    header .inner {
+      max-width: 1180px;
+      margin: 0 auto;
+    }
+    header h1 {
+      margin: 0 0 6px 0;
+      font-size: clamp(1.25rem, 2.5vw, 1.75rem);
+    }
+    header p {
+      margin: 0;
+      color: #cbd5e1;
+      font-size: 0.92rem;
+    }
+    .banner {
+      background: var(--accent-soft);
+      border: 1px solid #bfdbfe;
+      border-left: 4px solid var(--accent);
+      border-radius: 8px;
+      padding: 12px 14px;
+      margin-bottom: 16px;
+      font-size: 0.88rem;
+      color: #1e3a8a;
+    }
+    .tabs {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 16px;
+    }
+    .tab-btn {
+      padding: 10px 16px;
+      border: 1px solid var(--border);
+      background: var(--card);
+      color: var(--muted);
+      border-radius: 8px;
+      font-weight: 600;
+      cursor: pointer;
+      font-size: 0.92rem;
+    }
+    .tab-btn.active {
+      background: var(--accent);
+      color: #fff;
+      border-color: var(--accent);
+    }
+    .tab-panel { display: none; }
+    .tab-panel.active { display: block; }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 16px;
+      margin-bottom: 16px;
+      box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+    }
+    .controls {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+      gap: 12px;
+      margin-bottom: 14px;
+    }
+    label {
+      display: block;
+      font-size: 0.82rem;
+      font-weight: 600;
+      color: var(--muted);
+      margin-bottom: 4px;
+    }
+    select, input[type="range"] {
+      width: 100%;
+    }
+    select {
+      padding: 8px 10px;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      background: #fff;
+      font-size: 0.92rem;
+    }
+    .kpis {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+      gap: 10px;
+      margin-bottom: 16px;
+    }
+    .kpi {
+      background: #f8fafc;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 10px 12px;
+    }
+    .kpi .k-label {
+      font-size: 0.74rem;
+      text-transform: uppercase;
+      letter-spacing: 0.03em;
+      color: var(--muted);
+      font-weight: 700;
+    }
+    .kpi .k-val {
+      font-size: 1.15rem;
+      font-weight: 700;
+      margin-top: 2px;
+    }
+    .grid-2 {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+      gap: 16px;
+    }
+    .grid-3 {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+      gap: 14px;
+    }
+    .slider-row {
+      margin-bottom: 10px;
+    }
+    .slider-head {
+      display: flex;
+      justify-content: space-between;
+      font-size: 0.82rem;
+      font-weight: 600;
+      color: var(--text);
+    }
+    .table-wrap {
+      overflow-x: auto;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.83rem;
+    }
+    th, td {
+      padding: 7px 9px;
+      border-bottom: 1px solid var(--border);
+      text-align: left;
+      white-space: nowrap;
+    }
+    th {
+      background: #f1f5f9;
+      font-weight: 700;
+      color: #334155;
+    }
+    .badge {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 0.76rem;
+      font-weight: 700;
+    }
+    .b-0 { background: #dcfce7; color: #166534; }
+    .b-1 { background: #fef3c7; color: #92400e; }
+    .b-2 { background: #ffedd5; color: #9a3412; }
+    .b-3 { background: #fee2e2; color: #991b1b; }
+    .note {
+      font-size: 0.82rem;
+      color: var(--muted);
+      margin-top: 6px;
+    }
+    svg { width: 100%; height: auto; display: block; }
+    #loading { padding: 40px; text-align: center; font-weight: 600; color: var(--muted); }
+    .prob-bar-bg {
+      height: 10px;
+      background: #e2e8f0;
+      border-radius: 999px;
+      overflow: hidden;
+      margin-top: 4px;
+    }
+    .prob-bar-fill {
+      height: 100%;
+      background: var(--accent);
+      transition: width 0.15s ease;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="inner">
+      <h1>Kerala Flood Hazard Feasibility Study (2018–2021)</h1>
+      <p>Browser-Native Model Explorer (Exact Phase 4B XGBoost Trees + Precomputed TreeExplainer SHAP + Audited Tables)</p>
+    </div>
+  </header>
+
+  <div class="container">
+    <div id="loading">Loading exported XGBoost models & 2021 test replay data...</div>
+
+    <div id="app" style="display:none;">
+      <div class="banner">
+        <strong>Scope & Audit Disclosure:</strong> Evaluates a two-stage multi-source tabular pipeline trained on 2018–2019 and tested out-of-time on 2021 (10,290 monsoon rows).
+        Phase 4B settings were tuned after inspecting 2021 same-day (<code>t</code>) errors and evaluated without re-tuning on <code>t+1..t+3</code>.
+        Severe Class 3 recall is <code>0.00%</code> (0/4) across all models and horizons; Kottayam and Wayanad have 0 water-level rows in downloaded CWC Basin-031 files.
+      </div>
+
+      <div class="tabs">
+        <button class="tab-btn active" data-tab="tab1">1. Oct 2021 Event Replay & SHAP</button>
+        <button class="tab-btn" data-tab="tab2">2. Live Browser XGBoost What-If</button>
+        <button class="tab-btn" data-tab="tab3">3. Data Audit & Benchmarks</button>
+      </div>
+
+      <!-- TAB 1 -->
+      <section id="tab1" class="tab-panel active">
+        <div class="card">
+          <div class="controls">
+            <div>
+              <label for="t1-district">District (2021 Test Set)</label>
+              <select id="t1-district"></select>
+            </div>
+            <div>
+              <label for="t1-horizon">Target Horizon Evaluated</label>
+              <select id="t1-horizon">
+                <option value="t+0">t+0 (Same-Day Diagnostic)</option>
+                <option value="t+1">t+1 (24h Ahead, not re-tuned)</option>
+                <option value="t+2">t+2 (48h Ahead, not re-tuned)</option>
+                <option value="t+3">t+3 (72h Ahead, not re-tuned)</option>
+              </select>
+            </div>
+            <div>
+              <label for="t1-date">Feature Input Date (t) for SHAP</label>
+              <select id="t1-date"></select>
+            </div>
+          </div>
+
+          <div class="kpis" id="t1-kpis"></div>
+
+          <div class="grid-2">
+            <div class="card" style="margin:0;">
+              <h3 style="margin-top:0;font-size:1rem;">Oct 10–20, 2021 Risk & Driver Timeline</h3>
+              <svg id="svg-timeline" viewBox="0 0 580 300"></svg>
+              <p class="note">Red shaded columns indicate actual disaster days (ground truth risk &ge; 1). Dashed red line = 0.50 binary probability threshold.</p>
+            </div>
+            <div class="card" style="margin:0;">
+              <h3 style="margin-top:0;font-size:1rem;">Stage 2 TreeExplainer SHAP (Top 10 Drivers on Date t)</h3>
+              <svg id="svg-shap" viewBox="0 0 580 300"></svg>
+              <p class="note" id="t1-shap-note"></p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 2 -->
+      <section id="tab2" class="tab-panel">
+        <div class="card">
+          <div class="controls">
+            <div>
+              <label for="t2-district">District (Loads True Terrain & 2018–19 Rain Stats)</label>
+              <select id="t2-district"></select>
+            </div>
+            <div>
+              <label for="t2-seed">Seed Inputs from Oct 2021 Date</label>
+              <select id="t2-seed"></select>
+            </div>
+          </div>
+          <div id="t2-terrain" class="note" style="margin-bottom:12px;"></div>
+
+          <div class="grid-3">
+            <div class="card" style="margin:0;">
+              <h4 style="margin:0 0 10px 0;">CHIRPS Rain & Wetness Proxy</h4>
+              <div id="sliders-rain"></div>
+            </div>
+            <div class="card" style="margin:0;">
+              <h4 style="margin:0 0 10px 0;">Stage 1 LSTM Outlook</h4>
+              <div id="sliders-lstm"></div>
+              <div class="kpi" style="margin-top:10px;">
+                <div class="k-label">LSTM 72h Sum</div>
+                <div class="k-val" id="t2-lstm72">0.0 mm</div>
+              </div>
+            </div>
+            <div class="card" style="margin:0;">
+              <h4 style="margin:0 0 10px 0;">CWC River Telemetry (Z-Scores)</h4>
+              <label style="display:flex;align-items:center;gap:8px;margin-bottom:10px;cursor:pointer;">
+                <input type="checkbox" id="t2-has-rwl" style="width:auto;" />
+                <span>Include CWC Water-Level (RWL) Sensor Data</span>
+              </label>
+              <div id="sliders-rwl"></div>
+              <label style="display:flex;align-items:center;gap:8px;margin:10px 0;cursor:pointer;">
+                <input type="checkbox" id="t2-has-q" style="width:auto;" />
+                <span>Include CWC Discharge (Q) Data</span>
+              </label>
+              <div id="sliders-q"></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <h3 style="margin-top:0;font-size:1rem;">Live Browser Inference (Exact Exported Phase 4B XGBoost Trees)</h3>
+          <div class="grid-2">
+            <div>
+              <div class="kpis">
+                <div class="kpi">
+                  <div class="k-label">Binary Warning Head Prob (Risk &ge; 1)</div>
+                  <div class="k-val" id="t2-prob-bin">0.0000</div>
+                </div>
+                <div class="kpi">
+                  <div class="k-label">4-Class Argmax Tier</div>
+                  <div class="k-val" id="t2-pred-4c">0 - Normal</div>
+                </div>
+              </div>
+              <p class="note">Computed directly inside your browser by traversing all 150 binary trees + 600 multiclass trees (within 3e-7 of Python XGBoost).</p>
+            </div>
+            <div id="t2-class-bars"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 3 -->
+      <section id="tab3" class="tab-panel">
+        <div class="card">
+          <h3 style="margin-top:0;">Stage 1 LSTM 2021 Rainfall Skill (95% Weekly CIs, Indicative Only)</h3>
+          <div class="table-wrap" id="tbl-s1-hz"></div>
+        </div>
+        <div class="card">
+          <h3 style="margin-top:0;">Stage 2 Same-Day (t+0) & Forward Horizons (t+1..t+3)</h3>
+          <p class="note">Prevalence baseline on 2021 test set is ~0.015 (50 positive district-days / 3,430). Severe Class 3 recall is 0.00% (0/4) across all models and horizons; Model C detects 3/14 district events with 65–98 false-alarm spells.</p>
+          <div class="table-wrap" id="tbl-s2-t0" style="margin-bottom:16px;"></div>
+          <div class="table-wrap" id="tbl-s2-hz"></div>
+        </div>
+        <div class="card">
+          <h3 style="margin-top:0;">Matched-Recall Comparison vs. 3-Day Rainfall Rule (rain_roll_3d)</h3>
+          <div class="table-wrap" id="tbl-matched"></div>
+        </div>
+        <div class="card">
+          <h3 style="margin-top:0;">CWC 29-Station Disaster-Window Audit (cwc_gap_audit.csv)</h3>
+          <p class="note">Counts days with at least one metric (RWL or Q) over 93 disaster-month days. Seven stations (KALAMPUR, KIDANGOOR, KOTTATHARA, KUNIYIL, MALAKKARA, MUTHANKERA, RAMAMANGALAM) have 0 RWL rows in downloaded Basin-031 files (MUTHANKERA &amp; KOTTATHARA exist in NWDP Cauvery Basin-009).</p>
+          <div class="table-wrap" id="tbl-cwc"></div>
+        </div>
+      </section>
+    </div>
+  </div>
+
+  <script>
+    let MODELS = null;
+    let REPLAY = null;
+
+    const RISK_LABELS = ["0 - Normal", "1 - Moderate", "2 - Severe", "3 - Catastrophic"];
+
+    function evalTree(t, x) {
+      let n = 0;
+      const l = t.l, r = t.r, idx = t.i, cond = t.c, dflt = t.d, w = t.w;
+      while (l[n] !== -1) {
+        const v = x[idx[n]];
+        if (v === null || v === undefined || Number.isNaN(v)) {
+          n = (dflt[n] === 1) ? l[n] : r[n];
+        } else {
+          n = (Math.fround(v) < Math.fround(cond[n])) ? l[n] : r[n];
+        }
+      }
+      return w[n];
+    }
+
+    function predictBinary(x) {
+      const b0 = MODELS.binary.base_scores[0];
+      let margin = (MODELS.binary.base_mode === "prob") ? Math.log(b0 / (1.0 - b0)) : b0;
+      const trees = MODELS.binary.trees;
+      for (let k = 0; k < trees.length; k++) margin += evalTree(trees[k], x);
+      return 1.0 / (1.0 + Math.exp(-margin));
+    }
+
+    function predictFull(x) {
+      const margins = MODELS.full.base_scores.slice();
+      const ti = MODELS.full.tree_info;
+      const trees = MODELS.full.trees;
+      for (let k = 0; k < trees.length; k++) margins[ti[k]] += evalTree(trees[k], x);
+      const mx = Math.max(...margins);
+      const exps = margins.map(m => Math.exp(m - mx));
+      const tot = exps.reduce((a, b) => a + b, 0);
+      return exps.map(e => e / tot);
+    }
+
+    function makeTable(containerId, rows, cols) {
+      const el = document.getElementById(containerId);
+      if (!rows || rows.length === 0) { el.innerHTML = "<p>No data.</p>"; return; }
+      const keys = cols || Object.keys(rows[0]);
+      let html = "<table><thead><tr>" + keys.map(k => `<th>${k}</th>`).join("") + "</tr></thead><tbody>";
+      for (const row of rows) {
+        html += "<tr>" + keys.map(k => `<td>${row[k] === null || row[k] === undefined ? "-" : row[k]}</td>`).join("") + "</tr>";
+      }
+      html += "</tbody></table>";
+      el.innerHTML = html;
+    }
+
+    function riskBadge(val) {
+      return `<span class="badge b-${val}">${RISK_LABELS[val] || val}</span>`;
+    }
+
+    function drawTimelineSVG(records, horizon, activeFeatureDate) {
+      const svg = document.getElementById("svg-timeline");
+      const W = 580, H = 300, padL = 46, padR = 46, padT = 20, padB = 42;
+      const plotW = W - padL - padR, plotH = H - padT - padB;
+      const pts = records.map(r => {
+        if (horizon === "t+0") {
+          return {
+            fdate: r.date,
+            tdate: r.date,
+            truth: r.truth_t0,
+            prob: r.prob_bin_t0,
+            rain3d: r.features.rain_3d_sum || 0,
+            rwlZ: r.features.cwc_rwl_zscore_max,
+          };
+        }
+        const hz = r.horizons[horizon];
+        return {
+          fdate: r.date,
+          tdate: hz ? hz.target_date : r.date,
+          truth: hz ? hz.truth : 0,
+          prob: hz ? hz.prob_bin : 0,
+          rain3d: r.features.rain_3d_sum || 0,
+          rwlZ: r.features.cwc_rwl_zscore_max,
+        };
+      });
+
+      const n = pts.length;
+      const xPos = i => padL + (n > 1 ? (i / (n - 1)) * plotW : plotW / 2);
+      const yProb = p => padT + (1 - Math.max(0, Math.min(1, p))) * plotH;
+      const maxRain = Math.max(120, ...pts.map(p => p.rain3d));
+      const yRain = r => padT + (1 - r / maxRain) * plotH;
+
+      let out = "";
+      // Grid lines
+      [0, 0.25, 0.5, 0.75, 1.0].forEach(g => {
+        const y = yProb(g);
+        out += `<line x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}" stroke="#e2e8f0" stroke-width="1"/>`;
+        out += `<text x="${padL - 6}" y="${y + 4}" text-anchor="end" font-size="10" fill="#64748b">${g.toFixed(2)}</text>`;
+      });
+
+      // Disaster highlight bands & rain bars
+      const bw = (plotW / n) * 0.55;
+      pts.forEach((p, i) => {
+        const x = xPos(i);
+        if (p.truth >= 1) {
+          out += `<rect x="${x - bw * 0.75}" y="${padT}" width="${bw * 1.5}" height="${plotH}" fill="#fee2e2" opacity="0.7"/>`;
+        }
+        const ry = yRain(p.rain3d);
+        out += `<rect x="${x - bw / 2}" y="${ry}" width="${bw}" height="${padT + plotH - ry}" fill="#93c5fd" opacity="0.55"/>`;
+        if (p.fdate === activeFeatureDate) {
+          out += `<line x1="${x}" y1="${padT}" x2="${x}" y2="${padT + plotH}" stroke="#0f172a" stroke-dasharray="3,3" stroke-width="1.3"/>`;
+        }
+      });
+
+      // 0.50 threshold line
+      const y50 = yProb(0.5);
+      out += `<line x1="${padL}" y1="${y50}" x2="${W - padR}" y2="${y50}" stroke="#dc2626" stroke-dasharray="5,4" stroke-width="1.4"/>`;
+
+      // Probability polyline
+      const poly = pts.map((p, i) => `${xPos(i)},${yProb(p.prob)}`).join(" ");
+      out += `<polyline fill="none" stroke="#1d4ed8" stroke-width="2.5" points="${poly}"/>`;
+      pts.forEach((p, i) => {
+        out += `<circle cx="${xPos(i)}" cy="${yProb(p.prob)}" r="${p.fdate === activeFeatureDate ? 5 : 3.5}" fill="#1d4ed8" stroke="#fff" stroke-width="1"/>`;
+        if (i % 2 === 0 || i === n - 1) {
+          out += `<text x="${xPos(i)}" y="${H - 12}" text-anchor="middle" font-size="9.5" fill="#475569">${p.tdate.slice(5)}</text>`;
+        }
+      });
+
+      // Right axis labels for rain
+      out += `<text x="${W - padR + 6}" y="${padT + 8}" font-size="9.5" fill="#2563eb">${Math.round(maxRain)}mm</text>`;
+      out += `<text x="${W - padR + 6}" y="${padT + plotH}" font-size="9.5" fill="#2563eb">0mm</text>`;
+      svg.innerHTML = out;
+    }
+
+    function drawShapSVG(record) {
+      const svg = document.getElementById("svg-shap");
+      const W = 580, H = 300, padL = 225, padR = 25, padT = 16, padB = 28;
+      const items = record.top_shap.slice().reverse();
+      const maxAbs = Math.max(0.5, ...items.map(d => Math.abs(d.shap)));
+      const plotW = W - padL - padR, plotH = H - padT - padB;
+      const zeroX = padL + plotW / 2;
+      const step = plotH / items.length;
+      const barH = step * 0.68;
+
+      let out = `<line x1="${zeroX}" y1="${padT}" x2="${zeroX}" y2="${padT + plotH}" stroke="#334155" stroke-width="1.2"/>`;
+      items.forEach((d, idx) => {
+        const y = padT + idx * step + (step - barH) / 2;
+        const w = (Math.abs(d.shap) / maxAbs) * (plotW / 2 - 8);
+        const x = d.shap >= 0 ? zeroX : zeroX - w;
+        const fill = d.shap >= 0 ? "#dc2626" : "#2563eb";
+        const valStr = (d.val === null || d.val === undefined) ? "NaN" : d.val.toFixed(2);
+        out += `<text x="${padL - 8}" y="${y + barH * 0.72}" text-anchor="end" font-size="10.2" fill="#1e293b">${d.label} (${valStr})</text>`;
+        out += `<rect x="${x}" y="${y}" width="${Math.max(1.5, w)}" height="${barH}" fill="${fill}" rx="2"/>`;
+        const tx = d.shap >= 0 ? x + w + 4 : x - 4;
+        const anchor = d.shap >= 0 ? "start" : "end";
+        out += `<text x="${tx}" y="${y + barH * 0.72}" text-anchor="${anchor}" font-size="9.5" fill="#334155">${d.shap >= 0 ? "+" : ""}${d.shap.toFixed(2)}</text>`;
+      });
+      out += `<text x="${zeroX}" y="${H - 6}" text-anchor="middle" font-size="10" fill="#475569">SHAP Log-Odds Impact (Blue = Lower Risk | Red = Higher Risk)</text>`;
+      svg.innerHTML = out;
+    }
+
+    function updateTab1() {
+      const dist = document.getElementById("t1-district").value;
+      const horizon = document.getElementById("t1-horizon").value;
+      const fdate = document.getElementById("t1-date").value;
+      const records = REPLAY.oct_replay[dist];
+      const rec = records.find(r => r.date === fdate) || records[0];
+
+      let targetDate = rec.date, truth = rec.truth_t0, pred = rec.pred_t0, prob = rec.prob_bin_t0;
+      if (horizon !== "t+0" && rec.horizons[horizon]) {
+        const hz = rec.horizons[horizon];
+        targetDate = hz.target_date;
+        truth = hz.truth;
+        pred = hz.pred;
+        prob = hz.prob_bin;
+      }
+
+      const rwlZ = rec.features.cwc_rwl_zscore_max;
+      document.getElementById("t1-kpis").innerHTML = `
+        <div class="kpi"><div class="k-label">Target Date</div><div class="k-val">${targetDate}</div></div>
+        <div class="kpi"><div class="k-label">Actual KSDMA Risk</div><div class="k-val">${riskBadge(truth)}</div></div>
+        <div class="kpi"><div class="k-label">Model C Pred</div><div class="k-val">${riskBadge(pred)}</div></div>
+        <div class="kpi"><div class="k-label">Binary Warning Prob</div><div class="k-val">${prob.toFixed(3)}</div></div>
+        <div class="kpi"><div class="k-label">CWC RWL Z-Max (t)</div><div class="k-val">${rwlZ === null ? "NaN (No RWL)" : rwlZ.toFixed(2) + " &sigma;"}</div></div>
+      `;
+
+      drawTimelineSVG(records, horizon, rec.date);
+      drawShapSVG(rec);
+      document.getElementById("t1-shap-note").textContent =
+        `Stage 2 binary head base log-odds = ${REPLAY.shap_base_log_odds}, sum SHAP = ${rec.shap_sum >= 0 ? "+" : ""}${rec.shap_sum}. (Attribution shown on input date t = ${rec.date}.)`;
+    }
+
+    // Tab 2 live sliders
+    let liveValues = {};
+    function makeSlider(parent, key, label, min, max, step, val) {
+      liveValues[key] = val;
+      const wrap = document.createElement("div");
+      wrap.className = "slider-row";
+      wrap.innerHTML = `
+        <div class="slider-head"><span>${label}</span><span id="val-${key}">${Number(val).toFixed(2)}</span></div>
+        <input type="range" id="sl-${key}" min="${min}" max="${max}" step="${step}" value="${val}" />
+      `;
+      parent.appendChild(wrap);
+      wrap.querySelector("input").addEventListener("input", e => {
+        liveValues[key] = parseFloat(e.target.value);
+        document.getElementById(`val-${key}`).textContent = liveValues[key].toFixed(2);
+        runLiveInference();
+      });
+    }
+
+    function seedTab2() {
+      const dist = document.getElementById("t2-district").value;
+      const dt = document.getElementById("t2-seed").value;
+      const rec = REPLAY.oct_replay[dist].find(r => r.date === dt) || REPLAY.oct_replay[dist][0];
+      const f = rec.features;
+      const tp = REPLAY.districts[dist];
+
+      document.getElementById("t2-terrain").innerHTML =
+        `<strong>Static Terrain (${dist}):</strong> Elevation = <code>${tp.elevation} m</code> | Slope = <code>${tp.slope}&deg;</code> | HAND = <code>${tp.hand} m</code> | TWI = <code>${tp.twi}</code>`;
+
+      const sr = document.getElementById("sliders-rain"); sr.innerHTML = "";
+      makeSlider(sr, "rain_1d", "1-Day Rain (mm)", 0, 250, 0.5, f.rain_1d);
+      makeSlider(sr, "rain_2d_sum", "2-Day Rain Sum (mm)", 0, 350, 0.5, f.rain_2d_sum);
+      makeSlider(sr, "rain_3d_sum", "3-Day Rain Sum (mm)", 0, 450, 0.5, f.rain_3d_sum);
+      makeSlider(sr, "rain_roll_7d", "7-Day Rain (mm)", 0, 650, 1, f.rain_roll_7d);
+      makeSlider(sr, "rain_roll_14d", "14-Day Rain (mm)", 0, 900, 1, f.rain_roll_14d);
+      makeSlider(sr, "rain_roll_30d", "30-Day Rain (mm)", 0, 1400, 1, f.rain_roll_30d);
+      makeSlider(sr, "rainfall_api_k92", "API Wetness Proxy (k=0.92)", 0, 450, 0.5, f.rainfall_api_k92);
+
+      const sl = document.getElementById("sliders-lstm"); sl.innerHTML = "";
+      makeSlider(sl, "stage1_pred_d1", "LSTM Day+1 (mm)", 0, 120, 0.5, f.stage1_pred_d1);
+      makeSlider(sl, "stage1_pred_d2", "LSTM Day+2 (mm)", 0, 120, 0.5, f.stage1_pred_d2);
+      makeSlider(sl, "stage1_pred_d3", "LSTM Day+3 (mm)", 0, 120, 0.5, f.stage1_pred_d3);
+
+      const hasRwl = f.cwc_rwl_zscore_max !== null;
+      document.getElementById("t2-has-rwl").checked = hasRwl;
+      const srw = document.getElementById("sliders-rwl"); srw.innerHTML = "";
+      makeSlider(srw, "cwc_rwl_zscore_max", "RWL Z-Max", -2, 8, 0.05, hasRwl ? f.cwc_rwl_zscore_max : 2.5);
+      makeSlider(srw, "cwc_rwl_zscore_mean", "RWL Z-Mean", -2, 8, 0.05, f.cwc_rwl_zscore_mean !== null ? f.cwc_rwl_zscore_mean : 2.0);
+      makeSlider(srw, "cwc_rwl_rise_1d_max", "RWL 1d Rise", -3, 6, 0.05, f.cwc_rwl_rise_1d_max !== null ? f.cwc_rwl_rise_1d_max : 1.0);
+      makeSlider(srw, "cwc_rwl_rise_3d_max", "RWL 3d Rise", -3, 6, 0.05, f.cwc_rwl_rise_3d_max !== null ? f.cwc_rwl_rise_3d_max : 1.5);
+
+      const hasQ = f.cwc_q_zscore_max !== null;
+      document.getElementById("t2-has-q").checked = hasQ;
+      const sq = document.getElementById("sliders-q"); sq.innerHTML = "";
+      makeSlider(sq, "cwc_q_zscore_max", "Discharge Z-Max", -2, 8, 0.05, hasQ ? f.cwc_q_zscore_max : 1.0);
+      makeSlider(sq, "cwc_q_rise_1d_max", "Discharge 1d Rise", -3, 6, 0.05, f.cwc_q_rise_1d_max !== null ? f.cwc_q_rise_1d_max : 0.0);
+      makeSlider(sq, "cwc_q_rise_3d_max", "Discharge 3d Rise", -3, 6, 0.05, f.cwc_q_rise_3d_max !== null ? f.cwc_q_rise_3d_max : 0.0);
+
+      runLiveInference();
+    }
+
+    function runLiveInference() {
+      const dist = document.getElementById("t2-district").value;
+      const tp = REPLAY.districts[dist];
+      const l72 = liveValues.stage1_pred_d1 + liveValues.stage1_pred_d2 + liveValues.stage1_pred_d3;
+      document.getElementById("t2-lstm72").textContent = `${l72.toFixed(2)} mm`;
+
+      const useRwl = document.getElementById("t2-has-rwl").checked;
+      const useQ = document.getElementById("t2-has-q").checked;
+      document.getElementById("sliders-rwl").style.opacity = useRwl ? "1" : "0.4";
+      document.getElementById("sliders-q").style.opacity = useQ ? "1" : "0.4";
+
+      const vec = [
+        liveValues.rain_1d,
+        liveValues.rain_2d_sum,
+        liveValues.rain_3d_sum,
+        liveValues.rain_3d_sum / (liveValues.rain_roll_30d + 1.0),
+        (liveValues.rain_1d - tp.rain_mean) / tp.rain_std,
+        liveValues.rainfall_api_k92,
+        liveValues.rain_roll_7d,
+        liveValues.rain_roll_14d,
+        liveValues.rain_roll_30d,
+        tp.elevation,
+        tp.slope,
+        tp.hand,
+        tp.twi,
+        l72,
+        liveValues.stage1_pred_d1,
+        liveValues.stage1_pred_d2,
+        liveValues.stage1_pred_d3,
+        useRwl ? liveValues.cwc_rwl_zscore_max : NaN,
+        useRwl ? liveValues.cwc_rwl_zscore_mean : NaN,
+        useQ ? liveValues.cwc_q_zscore_max : NaN,
+        useQ ? liveValues.cwc_q_zscore_max : NaN,
+        useRwl ? liveValues.cwc_rwl_rise_1d_max : NaN,
+        useRwl ? liveValues.cwc_rwl_rise_3d_max : NaN,
+        useQ ? liveValues.cwc_q_rise_1d_max : NaN,
+        useQ ? liveValues.cwc_q_rise_3d_max : NaN,
+      ];
+
+      const pBin = predictBinary(vec);
+      const p4 = predictFull(vec);
+      let argmax = 0;
+      for (let i = 1; i < 4; i++) if (p4[i] > p4[argmax]) argmax = i;
+
+      document.getElementById("t2-prob-bin").textContent = pBin.toFixed(4);
+      document.getElementById("t2-pred-4c").innerHTML = riskBadge(argmax);
+      document.getElementById("t2-class-bars").innerHTML = p4.map((p, idx) => `
+        <div style="margin-bottom:8px;">
+          <div class="slider-head"><span>${RISK_LABELS[idx]}</span><span>${(p * 100).toFixed(2)}%</span></div>
+          <div class="prob-bar-bg"><div class="prob-bar-fill" style="width:${(p * 100).toFixed(1)}%;background:${idx === 0 ? "#059669" : idx === 3 ? "#dc2626" : "#1d4ed8"};"></div></div>
+        </div>
+      `).join("");
+    }
+
+    async function init() {
+      const [mRes, rRes] = await Promise.all([
+        fetch("data/models.json"),
+        fetch("data/replay_2021.json"),
+      ]);
+      MODELS = await mRes.json();
+      REPLAY = await rRes.json();
+
+      const dists = Object.keys(REPLAY.oct_replay).sort();
+      const t1d = document.getElementById("t1-district");
+      const t2d = document.getElementById("t2-district");
+      dists.forEach(d => {
+        t1d.add(new Option(d, d));
+        t2d.add(new Option(d, d));
+      });
+      t1d.value = dists.includes("Pathanamthitta") ? "Pathanamthitta" : dists[0];
+      t2d.value = dists.includes("Kottayam") ? "Kottayam" : dists[0];
+
+      const dates = REPLAY.oct_replay[dists[0]].map(r => r.date);
+      const t1dt = document.getElementById("t1-date");
+      const t2dt = document.getElementById("t2-seed");
+      dates.forEach(dt => {
+        t1dt.add(new Option(dt, dt));
+        t2dt.add(new Option(dt, dt));
+      });
+      t1dt.value = "2021-10-16";
+      t2dt.value = "2021-10-16";
+
+      document.getElementById("t1-district").addEventListener("change", updateTab1);
+      document.getElementById("t1-horizon").addEventListener("change", updateTab1);
+      document.getElementById("t1-date").addEventListener("change", updateTab1);
+
+      document.getElementById("t2-district").addEventListener("change", seedTab2);
+      document.getElementById("t2-seed").addEventListener("change", seedTab2);
+      document.getElementById("t2-has-rwl").addEventListener("change", runLiveInference);
+      document.getElementById("t2-has-q").addEventListener("change", runLiveInference);
+
+      // Tabs
+      document.querySelectorAll(".tab-btn").forEach(btn => {
+        btn.addEventListener("click", () => {
+          document.querySelectorAll(".tab-btn").forEach(b => b.classList.remove("active"));
+          document.querySelectorAll(".tab-panel").forEach(p => p.classList.remove("active"));
+          btn.classList.add("active");
+          document.getElementById(btn.dataset.tab).classList.add("active");
+        });
+      });
+
+      // Tab 3 tables
+      makeTable("tbl-s1-hz", REPLAY.tables.stage1_horizon_2021);
+      makeTable("tbl-s2-t0", REPLAY.tables.stage2_t0, [
+        "model", "num_features", "macro_f1", "risk1_recall", "risk2_recall", "risk3_recall",
+        "binary_disaster_recall", "binary_disaster_pr_auc", "dedicated_head_recall", "dedicated_head_pr_auc"
+      ]);
+      makeTable("tbl-s2-hz", REPLAY.tables.stage2_horizon, [
+        "horizon", "model", "test_rows", "risk1_recall", "risk2_recall", "risk3_recall",
+        "binary_disaster_recall", "binary_disaster_pr_auc", "dedicated_head_recall", "dedicated_head_pr_auc"
+      ]);
+      makeTable("tbl-matched", REPLAY.tables.matched_recall);
+      makeTable("tbl-cwc", REPLAY.tables.cwc_gap_audit);
+
+      updateTab1();
+      seedTab2();
+
+      document.getElementById("loading").style.display = "none";
+      document.getElementById("app").style.display = "block";
+    }
+
+    init().catch(err => {
+      document.getElementById("loading").textContent = "Error loading app data: " + err;
+    });
+  </script>
+</body>
+</html>
