@@ -1,5 +1,12 @@
-# Data and large files
-/Data/
+# Data and large files (keep raw CSVs/GeoJSONs ignored; allow small processed files needed by Streamlit app)
+/Data/*
+!/Data/master_dataset_clean.parquet
+!/Data/stage1_lstm_forecasts.parquet
+!/Data/cwc_stations_daily_2018_2021.parquet
+!/Data/chirps_clean_2018_2021.parquet
+!/Data/stage2_test_predictions.parquet
+!/Data/stage2_horizon_predictions.parquet
+!/Data/kerala_districts_fixed_topographic_features.csv
 /audit_downloads/
 *.bak
 *.pptx
