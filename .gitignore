@@ -1,6 +1,6 @@
 # Data and large files
-Data/
-audit_downloads/
+/Data/
+/audit_downloads/
 *.bak
 *.pptx
 *.pdf
