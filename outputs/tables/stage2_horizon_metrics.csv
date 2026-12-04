@@ -1,0 +1,10 @@
+horizon,model,num_features,test_rows,test_pos_days,macro_f1,weighted_f1,risk0_recall,risk1_recall,risk2_recall,risk3_recall,binary_disaster_precision,binary_disaster_recall,binary_disaster_f1,binary_disaster_pr_auc,binary_disaster_ap,dedicated_head_recall,dedicated_head_precision,dedicated_head_f1,dedicated_head_pr_auc,dedicated_head_ap
+t+1,Model A (Baseline: Rain + Terrain),13,3416,50,0.2452,0.9664,0.9765,0.0,0.0,0.0,0.0,0.0,0.0,0.0161,0.0166,0.0,0.0,0.0,0.0165,0.017
+t+1,Model B (+ Stage 1 LSTM Forecasts),17,3416,50,0.2434,0.9593,0.9626,0.0,0.0,0.0,0.0,0.0,0.0,0.0175,0.018,0.0,0.0,0.0,0.0174,0.0179
+t+1,Model C (Full Model: Rain + LSTM + CWC Rivers),25,3416,50,0.254,0.9491,0.9403,0.0294,0.1667,0.0,0.0337,0.14,0.0543,0.0343,0.0367,0.16,0.0315,0.0526,0.0339,0.0364
+t+2,Model A (Baseline: Rain + Terrain),13,3402,50,0.2452,0.9666,0.977,0.0,0.0,0.0,0.0,0.0,0.0,0.0145,0.015,0.0,0.0,0.0,0.0137,0.0142
+t+2,Model B (+ Stage 1 LSTM Forecasts),17,3402,50,0.2432,0.9585,0.9612,0.0,0.0,0.0,0.0,0.0,0.0,0.0158,0.0163,0.0,0.0,0.0,0.0158,0.0163
+t+2,Model C (Full Model: Rain + LSTM + CWC Rivers),25,3402,50,0.2458,0.9505,0.9442,0.0,0.0833,0.0,0.026,0.1,0.0413,0.0285,0.0314,0.1,0.0202,0.0337,0.0286,0.035
+t+3,Model A (Baseline: Rain + Terrain),13,3388,50,0.2452,0.9664,0.9769,0.0,0.0,0.0,0.0,0.0,0.0,0.0117,0.0121,0.0,0.0,0.0,0.0115,0.0119
+t+3,Model B (+ Stage 1 LSTM Forecasts),17,3388,50,0.2497,0.9564,0.9569,0.0,0.0833,0.0,0.0069,0.02,0.0103,0.0129,0.0133,0.0,0.0,0.0,0.0126,0.013
+t+3,Model C (Full Model: Rain + LSTM + CWC Rivers),25,3388,50,0.2495,0.9488,0.941,0.0294,0.0833,0.0,0.0199,0.08,0.0319,0.0194,0.0203,0.1,0.0207,0.0342,0.0188,0.02
