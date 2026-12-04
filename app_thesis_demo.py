@@ -17,6 +17,7 @@ import pandas as pd
 import xgboost as xgb
 import shap
 import matplotlib.pyplot as plt
+import matplotlib.dates as mdates
 import streamlit as st
 
 st.set_page_config(
@@ -205,7 +206,7 @@ def plot_local_shap(explainer, x_row: pd.DataFrame, title: str):
     for _, r in top.iterrows():
         val_str = "NaN" if pd.isna(r["value"]) else f"{r['value']:.2f}"
         labels.append(f"{r['feature']} ({val_str})")
-    ax.barh(labels, top["shap"], color=colors, edgecolor="black", linewidth=0.5)
+    ax.barh(labels, top["shap"].to_numpy(dtype=float), color=colors, edgecolor="black", linewidth=0.5)
     ax.axvline(0.0, color="#333333", linewidth=1.0)
     ax.set_xlabel("SHAP Value (Log-Odds Impact on Binary Warning Head)")
     ax.set_title(f"{title}\n(Base log-odds = {base_val:.2f}, Sum SHAP = {sv.sum():+.2f})", fontsize=10, fontweight="bold")
@@ -272,7 +273,7 @@ def main():
             hz_tag = horizon_choice.split()[0]
             sub_hz = df_hz_preds[(df_hz_preds["horizon"] == hz_tag) & (df_hz_preds["district"] == sel_dist)].copy()
             df_view = sub_hz.merge(
-                sub_feat[["date", "rain_3d_sum", "cwc_rwl_zscore_max", "stage1_pred_72h_rain"] + FEATURES_C],
+                sub_feat[["date"] + FEATURES_C],
                 on="date",
                 how="left",
                 suffixes=("", "_feat"),
@@ -310,35 +311,38 @@ def main():
         left_col, right_col = st.columns([1.15, 1.0])
         with left_col:
             fig_tl, (ax1, ax2) = plt.subplots(2, 1, figsize=(8, 5.2), dpi=130, sharex=True)
-            xdt = pd.to_datetime(df_plot["eval_date"])
+            x_py = pd.to_datetime(df_plot["eval_date"]).dt.to_pydatetime()
+            x_num = np.asarray(mdates.date2num(x_py), dtype=float)
+            y_prob = np.asarray(df_plot["eval_prob_bin"], dtype=float)
+            y_rain = np.asarray(df_plot["rain_3d_sum"], dtype=float)
 
             # Highlight positive ground-truth disaster days
-            for _, r in df_plot[df_plot["eval_truth"] >= 1].iterrows():
-                ax1.axvspan(
-                    pd.to_datetime(r["eval_date"]) - pd.Timedelta(hours=10),
-                    pd.to_datetime(r["eval_date"]) + pd.Timedelta(hours=10),
-                    color="#FFCDD2",
-                    alpha=0.55,
-                )
+            for x_i, truth_val in zip(x_num, df_plot["eval_truth"].values):
+                if truth_val >= 1:
+                    ax1.axvspan(float(x_i) - 0.42, float(x_i) + 0.42, color="#FFCDD2", alpha=0.55)
 
-            ax1.plot(xdt, df_plot["eval_prob_bin"], marker="o", color="#1E88E5", linewidth=2, label="Model C Binary Prob")
+            ax1.plot(x_num, y_prob, marker="o", color="#1E88E5", linewidth=2, label="Model C Binary Prob")
             ax1.axhline(0.5, color="#D32F2F", linestyle="--", linewidth=1, label="Decision Threshold (0.50)")
-            ax1.axvline(pd.to_datetime(row_sel["eval_date"]), color="#111111", linestyle=":", linewidth=1.2)
+            sel_x = float(mdates.date2num(pd.to_datetime(row_sel["eval_date"]).to_pydatetime()))
+            ax1.axvline(sel_x, color="#111111", linestyle=":", linewidth=1.2)
             ax1.set_ylim(-0.05, 1.05)
             ax1.set_ylabel("Warning Probability")
             ax1.set_title(f"{sel_dist} — {horizon_choice} (Shaded = Actual Risk >= 1)", fontweight="bold")
             ax1.legend(loc="upper left", fontsize=8)
             ax1.grid(alpha=0.3)
 
-            ax2.bar(xdt, df_plot["rain_3d_sum"], width=0.6, color="#64B5F6", alpha=0.8, label="3-Day CHIRPS Rain (mm)")
+            ax2.bar(x_num, y_rain, width=0.6, color="#64B5F6", alpha=0.8, label="3-Day CHIRPS Rain (mm)")
             ax2.set_ylabel("3-Day Rain (mm)", color="#1565C0")
             ax2_r = ax2.twinx()
             if df_plot["cwc_rwl_zscore_max"].notna().any():
-                ax2_r.plot(xdt, df_plot["cwc_rwl_zscore_max"], color="#E65100", marker="s", linewidth=1.8, label="CWC RWL Z-Max")
+                y_rwl = np.asarray(df_plot["cwc_rwl_zscore_max"], dtype=float)
+                ax2_r.plot(x_num, y_rwl, color="#E65100", marker="s", linewidth=1.8, label="CWC RWL Z-Max")
                 ax2_r.set_ylabel("River Stage Z-Score", color="#E65100")
             else:
                 ax2_r.text(0.5, 0.5, "No RWL Telemetry in Downloaded Files", transform=ax2_r.transAxes, ha="center", color="#B71C1C")
                 ax2_r.set_yticks([])
+            ax2.xaxis_date()
+            ax2.xaxis.set_major_formatter(mdates.DateFormatter("%b %d"))
             ax2.grid(alpha=0.3)
             fig_tl.autofmt_xdate(rotation=30)
             plt.tight_layout()
