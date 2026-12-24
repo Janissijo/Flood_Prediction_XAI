@@ -10,6 +10,7 @@ Simple, Visual-First Kerala River Flood & DDMA Decision Console (Phase 2.1: 2018
 """
 
 import json
+import math
 import os
 import urllib.request
 from datetime import datetime, timedelta, timezone
@@ -199,7 +200,19 @@ def fetch_live_feeds(centroids_json: str):
     return om_res, om_err, dam_live, dam_src, dists
 
 
-def build_district_bbox_feature(sel_feat: dict, pts_df: pd.DataFrame, pad: float = 0.14) -> dict:
+def mercator_center_scale(mnx: float, mxx: float, mny: float, mxy: float, width_px: float, height_px: float, fill_frac: float = 0.88):
+    """Deterministic Mercator center & scale (avoids D3 spherical fitSize clipping)."""
+    x_rad = math.radians(max(mxx - mnx, 0.05))
+    y_max = math.asinh(math.tan(math.radians(min(mxy, 80.0))))
+    y_min = math.asinh(math.tan(math.radians(max(mny, -80.0))))
+    y_rad = max(y_max - y_min, 1e-4)
+    scale = fill_frac * min(width_px / x_rad, height_px / y_rad)
+    c_lon = 0.5 * (mnx + mxx)
+    c_lat = math.degrees(math.atan(math.sinh(0.5 * (y_max + y_min))))
+    return [round(c_lon, 4), round(c_lat, 4)], round(float(scale), 1)
+
+
+def district_center_scale(sel_feat: dict, pts_df: pd.DataFrame, width_px: float, height_px: float, pad: float = 0.14):
     coords = []
     def collect(c):
         if isinstance(c[0], (int, float)):
@@ -213,13 +226,7 @@ def build_district_bbox_feature(sel_feat: dict, pts_df: pd.DataFrame, pad: float
     if len(pts_df):
         lons.extend(pts_df["lon"].tolist())
         lats.extend(pts_df["lat"].tolist())
-    mnx, mxx = min(lons) - pad, max(lons) + pad
-    mny, mxy = min(lats) - pad, max(lats) + pad
-    return {
-        "type": "Feature",
-        "properties": {},
-        "geometry": {"type": "Polygon", "coordinates": [[[mnx, mny], [mxx, mny], [mxx, mxy], [mnx, mxy], [mnx, mny]]]},
-    }
+    return mercator_center_scale(min(lons) - pad, max(lons) + pad, min(lats) - pad, max(lats) + pad, width_px, height_px, fill_frac=0.86)
 
 
 def parse_num(v):
@@ -389,7 +396,7 @@ def render_shap_chart(sv: np.ndarray, feats: list[str], title_txt: str):
 # =====================================================================
 # LOAD MODELS & DATA
 # =====================================================================
-CACHE_VER = "phase2_1_visual_v2"
+CACHE_VER = "phase2_1_visual_v3"
 models, explainer, FEATURES_FULL = load_models(CACHE_VER)
 df_all, centroids, norm_stats, kerala_gj, sensors_map, topo_map, t_s25, t_on25, t_v22, t_shap, t_corr, t_pat, t_shifts = load_assets(CACHE_VER)
 
@@ -496,14 +503,10 @@ with tab_map:
             st.caption("Click any district on the map to zoom in and open its decision brief & SHAP explanation.")
             pick_param = alt.selection_point(name="pick_dist", fields=["district"], on="click")
             gj_feats = kerala_gj["features"]
-            state_bbox = {
-                "type": "Feature",
-                "properties": {},
-                "geometry": {"type": "Polygon", "coordinates": [[[74.7, 8.15], [77.65, 8.15], [77.65, 12.9], [74.7, 12.9], [74.7, 8.15]]]},
-            }
+            st_center, st_scale = mercator_center_scale(74.80, 77.55, 8.15, 12.85, 460, 500, fill_frac=0.90)
             state_map = (
                 alt.Chart(day_df)
-                .mark_geoshape(stroke="#FFFFFF", strokeWidth=1.2)
+                .mark_geoshape(clip=True, stroke="#FFFFFF", strokeWidth=1.2)
                 .transform_lookup(
                     lookup="district",
                     from_=alt.LookupData(
@@ -534,13 +537,13 @@ with tab_map:
             )
             labels_layer = (
                 alt.Chart(day_df)
-                .mark_text(fontSize=9.5, fontWeight="bold", color="#FFFFFF", stroke="#111111", strokeWidth=0.5)
+                .mark_text(clip=True, fontSize=9.5, fontWeight="bold", color="#FFFFFF", stroke="#111111", strokeWidth=0.5)
                 .encode(longitude="lon:Q", latitude="lat:Q", text="district:N")
             )
             full_state_map = (
                 alt.layer(state_map, labels_layer)
-                .project(type="mercator", fit=state_bbox)
-                .properties(height=490)
+                .project(type="mercator", center=st_center, scale=st_scale)
+                .properties(height=500)
             )
             ev = st.altair_chart(full_state_map, width="stretch", on_select="rerun", key="kerala_state_map")
             picked = ev.get("selection", {}).get("pick_dist", []) if isinstance(ev, dict) else []
@@ -576,7 +579,7 @@ with tab_map:
                 if sel_dist in dm_pt["districts"]:
                     pts_list.append({"name": dm_pt["name"], "kind": "KSEB Dam", "lat": dm_pt["lat"], "lon": dm_pt["lon"]})
             pts_df = pd.DataFrame(pts_list) if pts_list else pd.DataFrame(columns=["name", "kind", "lat", "lon"])
-            bbox_fc = build_district_bbox_feature(sel_feat, pts_df, pad=0.14)
+            z_center, z_scale = district_center_scale(sel_feat, pts_df, 500, 290, pad=0.12)
 
             zoom_bg = alt.Chart(alt.Data(values=kerala_gj["features"])).mark_geoshape(clip=True, fill="#37474F", opacity=0.35, stroke="#78909C", strokeWidth=0.8)
             zoom_fg = alt.Chart(alt.Data(values=[sel_feat])).mark_geoshape(clip=True, fill=color_d, opacity=0.65, stroke="#FFFFFF", strokeWidth=2.5)
@@ -593,7 +596,7 @@ with tab_map:
                     longitude="lon:Q", latitude="lat:Q", text="name:N"
                 )
                 layers.extend([pins, pin_txt])
-            zoom_map = alt.layer(*layers).project(type="mercator", fit=bbox_fc).properties(height=280, title=f"Zoomed View: {sel_dist} ({len(pts_df)} sensors/dams mapped)")
+            zoom_map = alt.layer(*layers).project(type="mercator", center=z_center, scale=z_scale).properties(height=290, title=f"Zoomed View: {sel_dist} ({len(pts_df)} sensors/dams mapped)")
             st.altair_chart(zoom_map, width="stretch")
 
             with st.container(border=True):
