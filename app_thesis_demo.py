@@ -122,7 +122,7 @@ def apply_platt(raw_p: np.ndarray, coef: float, intercept: float) -> np.ndarray:
 
 
 @st.cache_resource
-def load_phase2_models():
+def load_phase2_models(cache_ver: str):
     models = {}
     with open(os.path.join(MOD_DIR, "phase2_calibration.json"), encoding="utf-8") as f:
         cal = json.load(f)
@@ -135,7 +135,7 @@ def load_phase2_models():
 
 
 @st.cache_data(ttl=3600)
-def load_phase2_data():
+def load_phase2_data(cache_ver: str):
     df = pd.read_parquet(os.path.join(DATA_DIR, "phase2_scored_2018_2024.parquet"))
     with open(os.path.join(DATA_DIR, "kerala_district_centroids.json"), encoding="utf-8") as f:
         centroids = json.load(f)
@@ -229,8 +229,10 @@ def build_officer_guidance(row: pd.Series, shap_vals: np.ndarray, feats: list[st
     return reasons, actions, conf
 
 
-models, explainer = load_phase2_models()
-df_all, centroids, norm_stats, t_met, t_abl, t_on, t_pat, t_corr, t_shap, t_shifts, t_old_xgb = load_phase2_data()
+CACHE_VER = "phase2_v3_datum_verified"
+models, explainer = load_phase2_models(CACHE_VER)
+df_all, centroids, norm_stats, t_met, t_abl, t_on, t_pat, t_corr, t_shap, t_shifts, t_old_xgb = load_phase2_data(CACHE_VER)
+EXP_FEATS = models["y_hazard_72h"][0].get_booster().feature_names or FEATURES_FULL
 
 st.title("Kerala River Flood & DDMA Decision Console", anchor=False)
 st.caption(
@@ -332,8 +334,8 @@ with tab1:
         st.subheader("District officer brief & SHAP explanation", anchor=False)
         sel_dist = st.selectbox("Inspect district guidance", day_df["district"].tolist(), index=0)
         row_d = day_df[day_df["district"] == sel_dist].iloc[0]
-        sv_d = explainer.shap_values(day_df[day_df["district"] == sel_dist][FEATURES_FULL])[0]
-        reasons, actions, conf = build_officer_guidance(row_d, sv_d, FEATURES_FULL)
+        sv_d = explainer.shap_values(day_df[day_df["district"] == sel_dist][EXP_FEATS].astype(float))[0]
+        reasons, actions, conf = build_officer_guidance(row_d, sv_d, EXP_FEATS)
 
         g1, g2 = st.columns([1.0, 1.15])
         with g1:
@@ -477,7 +479,7 @@ with tab1:
                             "Sensor Confidence": "Low (CWC Gauges Offline)",
                         })
 
-                    X_live_df = pd.DataFrame(X_rows)[FEATURES_FULL]
+                    X_live_df = pd.DataFrame(X_rows)[EXP_FEATS].astype(float)
                     probs_live = apply_platt(clf_h.predict_proba(X_live_df)[:, 1], coef_h, icpt_h)
                     out_live = pd.DataFrame(rows_live)
                     out_live["72h Model Prob % (No Rivers)"] = (probs_live * 100).round(1)
@@ -580,8 +582,11 @@ with tab2:
         row_x["dam_storage_pct_max"] = in_dam
         row_x["dam_headroom_min_m"] = in_hr
 
-    X_live = pd.DataFrame([row_x])[FEATURES_FULL]
-    preds = {k: float(apply_platt(clf.predict_proba(X_live)[:, 1], coef, icpt)[0]) for k, (clf, coef, icpt) in models.items()}
+    X_live = pd.DataFrame([row_x])[EXP_FEATS].astype(float)
+    preds = {
+        k: float(apply_platt(clf.predict_proba(X_live[clf.get_booster().feature_names or EXP_FEATS])[:, 1], coef, icpt)[0])
+        for k, (clf, coef, icpt) in models.items()
+    }
     tier_w, act_w, _ = risk_tier(preds["y_hazard_72h"])
     sv_w = explainer.shap_values(X_live)[0]
 
@@ -598,7 +603,7 @@ with tab2:
             "active_rwl_gauges": 1 if sensor_online else 0, "active_q_gauges": 1 if sensor_online else 0,
             "dam_storage_pct_max": in_dam, "dam_headroom_min_m": in_hr,
         })
-        _, actions_w, conf_w = build_officer_guidance(row_sim, sv_w, FEATURES_FULL)
+        _, actions_w, conf_w = build_officer_guidance(row_sim, sv_w, EXP_FEATS)
         with st.container(border=True):
             st.markdown(f"**Tier ({tier_w}):** {act_w}")
             st.markdown(f"**Sensor confidence:** {conf_w}")
@@ -606,7 +611,7 @@ with tab2:
                 st.markdown(f"- {a}")
     with r_r:
         df_sh = pd.DataFrame({
-            "Factor": [PLAIN_LABELS.get(f, f) for f in FEATURES_FULL], "Impact": sv_w,
+            "Factor": [PLAIN_LABELS.get(f, f) for f in EXP_FEATS], "Impact": sv_w,
         }).assign(abs_v=lambda d: d["Impact"].abs()).sort_values("abs_v", ascending=False).head(8)
         ch_sh = alt.Chart(df_sh).mark_bar().encode(
             y=alt.Y("Factor:N", sort="-x", title=""),
