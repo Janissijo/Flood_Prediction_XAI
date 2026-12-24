@@ -7,6 +7,10 @@
 !/Data/stage2_test_predictions.parquet
 !/Data/stage2_horizon_predictions.parquet
 !/Data/kerala_districts_fixed_topographic_features.csv
+!/Data/phase2_scored_2018_2024.parquet
+!/Data/kerala_district_centroids.json
+!/Data/dams_cache/live.json
+!/Data/dams_cache/irrigation_live.json
 /audit_downloads/
 *.bak
 *.pptx
