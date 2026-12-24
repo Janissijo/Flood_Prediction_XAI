@@ -44,6 +44,7 @@ CWC_DATUM_CORRECTIONS = [
     {"station": "CWC:KOTTATHARA",      "rule": "val < 100.0", "offset_m": +288.00,"note": "Add RL_of_zeroGauge (+288.0m MSL) where omitted in 2018"},
     {"station": "CWC:MANAKKAD",        "rule": "val < 15.0",  "offset_m": +32.00, "note": "Add RL_of_zeroGauge (+32.0m) where omitted in 2019"},
     {"station": "CWC:MANIKAL",         "rule": "val < 30.0",  "offset_m": +75.00, "note": "Add RL_of_zeroGauge (+75.0m) where omitted in 2024"},
+    {"station": "CWC:MUTHANKERA",      "rule": "val < 100.0", "offset_m": +705.00,"note": "Add RL_of_zeroGauge (+705.0m MSL) where omitted on 2018-06-01"},
     {"station": "CWC:PALAKADAVU",      "rule": "date >= 2022-06-01", "offset_m": +4.10, "note": "Exact step change on 2022-06-01 (5.25m -> 1.08m)"},
     {"station": "CWC:PALLIPPADY",      "rule": "val < 10.0",  "offset_m": +19.00, "note": "Align rare low-zero hours (<10m) to 20.3m datum"},
     {"station": "CWC:POOKKAYAM",       "rule": "val < 15.0",  "offset_m": +29.00, "note": "Add RL_of_zeroGauge (+29.0m) where omitted"},

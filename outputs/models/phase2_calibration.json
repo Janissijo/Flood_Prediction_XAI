@@ -1,9 +1,9 @@
 {
   "y_surge_24h": {
     "model_file": "phase2_y_surge_24h.json",
-    "platt_coef": 1.176870346069336,
-    "platt_intercept": -0.6320493817329407,
-    "val_best_threshold": 0.3923,
+    "platt_coef": 1.1774945259094238,
+    "platt_intercept": -0.5796512365341187,
+    "val_best_threshold": 0.4509,
     "tier_thresholds": {
       "watch": 0.15,
       "alert": 0.35,
@@ -12,9 +12,9 @@
   },
   "y_surge_72h": {
     "model_file": "phase2_y_surge_72h.json",
-    "platt_coef": 1.0428515672683716,
-    "platt_intercept": -0.806196391582489,
-    "val_best_threshold": 0.4175,
+    "platt_coef": 1.0421807765960693,
+    "platt_intercept": -0.8125072717666626,
+    "val_best_threshold": 0.3829,
     "tier_thresholds": {
       "watch": 0.15,
       "alert": 0.35,
@@ -23,9 +23,9 @@
   },
   "y_hazard_72h": {
     "model_file": "phase2_y_hazard_72h.json",
-    "platt_coef": 1.1048200130462646,
-    "platt_intercept": -0.8662676215171814,
-    "val_best_threshold": 0.359,
+    "platt_coef": 1.0996317863464355,
+    "platt_intercept": -0.8463665246963501,
+    "val_best_threshold": 0.3155,
     "tier_thresholds": {
       "watch": 0.15,
       "alert": 0.35,

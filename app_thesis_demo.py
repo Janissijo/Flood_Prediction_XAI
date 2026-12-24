@@ -229,7 +229,7 @@ def build_officer_guidance(row: pd.Series, shap_vals: np.ndarray, feats: list[st
     return reasons, actions, conf
 
 
-CACHE_VER = "phase2_v3_datum_verified"
+CACHE_VER = "phase2_v4_clean"
 models, explainer = load_phase2_models(CACHE_VER)
 df_all, centroids, norm_stats, t_met, t_abl, t_on, t_pat, t_corr, t_shap, t_shifts, t_old_xgb = load_phase2_data(CACHE_VER)
 EXP_FEATS = models["y_hazard_72h"][0].get_booster().feature_names or FEATURES_FULL
@@ -377,21 +377,18 @@ with tab1:
 
     else:
         st.info(
-            "**Weather + Dam Screening Only (No Live CWC River Gauges):** Runs the calibrated `y_hazard_72h` XGBoost model "
-            "using live Open-Meteo past-31d rainfall, current-hour soil moisture, and latest KSEB dam storage (`live.json`) "
-            "with river inputs set to `NaN` (no CWC REST API exists). Note that without river gauges, offline model skill drops "
-            "from `AP = 0.592` to `AP = 0.380` on 2023–2024 validation."
+            "**Weather & Dam Monitoring Only (No Live Model Risk Scores):** Displays live Open-Meteo rainfall + forecast + "
+            "surface/subsurface forecast soil reading alongside latest KSEB dam levels (`live.json`). Model risk probabilities "
+            "and alert tiers are intentionally omitted here because live CWC river gauges are unavailable (`Full Model AP = 0.592` drops "
+            "to `0.273` if river inputs are left blank, and Open-Meteo forecast soil depths differ from training ERA5-Land layers)."
         )
-        if st.button("Run live weather + dam screening now", type="primary", icon=":material/refresh:"):
+        if st.button("Fetch live Open-Meteo weather & KSEB dam levels", type="primary", icon=":material/refresh:"):
             with st.spinner("Fetching Open-Meteo & KSEB dam status..."):
                 res, om_err, dam_live, dam_source, dists = fetch_live_open_meteo_and_dams(json.dumps(centroids))
                 now_ist = datetime.now(timezone(timedelta(hours=5, minutes=30)))
                 now_iso = now_ist.strftime("%Y-%m-%dT%H:00")
-                doy_now = now_ist.timetuple().tm_yday
 
-                # Map live KSEB dam storage to districts
                 dam_dist_pct = {d: [] for d in dists}
-                dam_dist_hr = {d: [] for d in dists}
                 dam_rows_tbl = []
                 if dam_live and isinstance(dam_live.get("dams"), list):
                     for dm in dam_live["dams"]:
@@ -406,85 +403,39 @@ with tab1:
                         })
                         try:
                             sp_f = float(sp)
-                            hr_f = float(frl) - float(wl) if wl and frl else np.nan
                             for td in DAM_NAME_TO_DIST.get(dname, []):
                                 dam_dist_pct[td].append(sp_f)
-                                if pd.notna(hr_f):
-                                    dam_dist_hr[td].append(hr_f)
                         except Exception:
                             pass
 
                 if res is not None:
-                    # Build real feature matrix with CWC river columns = NaN
-                    topo_map = df_all.groupby("district")[["elevation", "slope", "hand", "twi"]].first().to_dict("index")
-                    clf_h, coef_h, icpt_h = models["y_hazard_72h"]
                     rows_live = []
-                    X_rows = []
-
                     for idx, dname in enumerate(dists):
                         dl = res[idx]["daily"]
                         times_d = dl["time"]
                         today_str = now_ist.strftime("%Y-%m-%d")
                         t_idx = times_d.index(today_str) if today_str in times_d else max(0, len(times_d) - 4)
                         rains = [float(x or 0.0) for x in dl["precipitation_sum"]]
-                        et0s = [float(x or 3.5) for x in dl["et0_fao_evapotranspiration"]]
                         r1 = rains[t_idx]
-                        r2 = sum(rains[max(0, t_idx - 1):t_idx + 1])
                         r3 = sum(rains[max(0, t_idx - 2):t_idx + 1])
-                        r7 = sum(rains[max(0, t_idx - 6):t_idx + 1])
-                        r14 = sum(rains[max(0, t_idx - 13):t_idx + 1])
                         r30 = sum(rains[max(0, t_idx - 29):t_idx + 1])
                         f3 = sum(rains[t_idx + 1:t_idx + 4])
 
-                        # Current hour soil moisture (<= now_iso, NOT +4d forecast end!)
                         hr = res[idx]["hourly"]
                         htimes = hr["time"]
                         h_idx = max([i for i, t in enumerate(htimes) if t <= now_iso], default=0)
-                        h_3d = max(0, h_idx - 72)
-                        sm0_key = "soil_moisture_3_to_9cm"
-                        sm_r_key = "soil_moisture_9_to_27cm"
-                        sm_d_key = "soil_moisture_27_to_81cm"
-                        sm0 = float(hr[sm0_key][h_idx] or 0.30)
-                        sm0_prev = float(hr[sm0_key][h_3d] or sm0)
-                        sm_root = float(hr[sm_r_key][h_idx] or 0.35)
-                        sm_root_prev = float(hr[sm_r_key][h_3d] or sm_root)
-                        sm_deep = float(hr[sm_d_key][h_idx] or 0.38)
-
-                        ns = norm_stats[dname]
-                        sm_rz = (sm_root - ns["sm_root_mean"]) / ns["sm_root_std"]
-                        tp = topo_map[dname]
+                        sm_deep = float(hr["soil_moisture_27_to_81cm"][h_idx] or np.nan)
                         d_pct = float(max(dam_dist_pct[dname])) if dam_dist_pct[dname] else np.nan
-                        d_hr = float(min(dam_dist_hr[dname])) if dam_dist_hr[dname] else np.nan
-
-                        feat_dict = {
-                            "rain_1d": r1, "rain_2d_sum": r2, "rain_3d_sum": r3, "rain_7d_sum": r7,
-                            "rain_14d_sum": r14, "rain_30d_sum": r30, "rain_burst_ratio": r3 / (r30 + 1.0),
-                            "rain_zscore": (r1 - ns["rain_mean"]) / ns["rain_std"],
-                            "elevation": tp["elevation"], "slope": tp["slope"], "hand": tp["hand"], "twi": tp["twi"],
-                            "sin_doy": np.sin(2 * np.pi * doy_now / 365.25), "cos_doy": np.cos(2 * np.pi * doy_now / 365.25),
-                            "sm_0_7": sm0, "sm_7_28": sm_root, "sm_28_100": sm_root, "sm_100_255": sm_deep,
-                            "sm_root_zscore": sm_rz, "sm_deep_zscore": (sm_deep - ns["sm_deep_mean"]) / ns["sm_deep_std"],
-                            "sm_surface_rise_3d": sm0 - sm0_prev, "sm_root_rise_3d": sm_root - sm_root_prev,
-                            "water_balance_1d": r1 - et0s[t_idx], "saturation_x_burst": max(0.0, sm_rz) * r3,
-                            "dam_storage_pct_max": d_pct, "dam_headroom_min_m": d_hr,
-                            "dam_alert_tier_max": np.nan if pd.isna(d_pct) else 0, "dam_spillway_sum": 0.0 if pd.notna(d_pct) else np.nan,
-                            "river_rwl_z_max": np.nan, "river_rwl_z_mean": np.nan, "river_q_z_max": np.nan, "river_q_z_mean": np.nan,
-                            "river_rwl_rise_1d": np.nan, "river_rwl_rise_3d": np.nan, "river_q_rise_1d": np.nan, "river_q_rise_3d": np.nan,
-                        }
-                        X_rows.append(feat_dict)
                         rows_live.append({
-                            "District": dname, "Today Rain (mm)": round(r1, 1), "3d Rain (mm)": round(r3, 1),
-                            "30d Rain (mm)": round(r30, 1), "Next-72h Forecast (mm)": round(f3, 1),
-                            "Current Soil (27–81cm)": round(sm_deep, 3), "Dam Max %": round(d_pct, 1) if pd.notna(d_pct) else np.nan,
-                            "Sensor Confidence": "Low (CWC Gauges Offline)",
+                            "District": dname,
+                            "Today Rain (mm)": round(r1, 1),
+                            "3d Rain (mm)": round(r3, 1),
+                            "30d Rain (mm)": round(r30, 1),
+                            "Next-72h Forecast Rain (mm)": round(f3, 1),
+                            "Live Forecast Soil (27–81cm, raw)": round(sm_deep, 3) if pd.notna(sm_deep) else np.nan,
+                            "Tracked Dam Max %": round(d_pct, 1) if pd.notna(d_pct) else np.nan,
                         })
-
-                    X_live_df = pd.DataFrame(X_rows)[EXP_FEATS].astype(float)
-                    probs_live = apply_platt(clf_h.predict_proba(X_live_df)[:, 1], coef_h, icpt_h)
-                    out_live = pd.DataFrame(rows_live)
-                    out_live["72h Model Prob % (No Rivers)"] = (probs_live * 100).round(1)
-                    out_live["Screening Tier"] = [risk_tier(p)[0] for p in probs_live]
-                    st.dataframe(out_live.sort_values("72h Model Prob % (No Rivers)", ascending=False), hide_index=True, width="stretch")
+                    st.dataframe(pd.DataFrame(rows_live).sort_values("Next-72h Forecast Rain (mm)", ascending=False), hide_index=True, width="stretch")
                 else:
                     st.warning(f"Live Open-Meteo API temporarily unavailable ({om_err}); showing KSEB dam monitor below.")
 
@@ -648,8 +599,7 @@ with tab3:
             st.markdown(
                 "- **ERA5-Land vs Old API Proxy:** Deep soil (`sm_100_255`, `r = 0.34`) and root-zone soil (`sm_28_100`, `r = 0.56`) "
                 "are far less collinear with 30-day rainfall than the old CHIRPS API proxy (`r = 0.94`).\n"
-                "- **When Soil Moisture & Dams Matter Most:** Without river gauges, adding ERA5 SM + KSEB dams lifts 24h AP from `0.242` to `0.397` (`+0.155`). "
-                "Once CWC river gauges are present (`AP = 0.739`), SM + Dams add negligible/marginal extra gain (`0.731` at 24h, `0.611` at 72h surge)."
+                "- **When Soil Moisture & Dams Matter Most:** River gauges give most of the skill (`AP = 0.743` at 24h for Rain+Terrain+Rivers vs `0.738` Full Model). Soil moisture and dams help when river data is absent (`0.252 -> 0.408` AP at 24h), but add little when river data is present."
             )
         st.markdown("**Top Global SHAP Drivers (`y_hazard_72h` on 2023–2024 Test)**")
         top_sh = t_shap.head(8).copy()
@@ -679,10 +629,10 @@ with tab4:
     )
 
     with st.container(horizontal=True):
-        st.metric("Next-24h River Surge AP", "0.731", "vs 0.398 Persistence / 0.242 Rain+Terrain")
-        st.metric("Next-24h ROC-AUC", "0.973", "Brier = 0.0173 (vs 0.0274 Persistence)")
-        st.metric("Next-72h Hazard AP", "0.592", "vs 0.310 Persistence / 0.244 Rain+Terrain")
-        st.metric("24h New-Onset AP", "0.343", "Recall 23.6% @ 50.0% Prec (th=0.392)")
+        st.metric("Next-24h River Surge AP", "0.738", "0.743 Rain+Terrain+Rivers / 0.408 Persistence")
+        st.metric("Next-24h ROC-AUC", "0.974", "Brier = 0.0174 (vs 0.0274 Persistence)")
+        st.metric("Next-72h Hazard AP", "0.601", "vs 0.319 Persistence / 0.250 Rain+Terrain")
+        st.metric("24h New-Onset AP", "0.346", "Recall 19.3% @ 56.3% Prec (th=0.451)")
 
     st.markdown("**5-Way Ablation & Benchmarks (`phase2_ablation_5way.csv`, 2023–2024 Out-of-Time Test)**")
     st.dataframe(t_abl[["target", "model", "pr_auc", "roc_auc", "brier", "recall", "precision", "f1"]], hide_index=True, width="stretch")

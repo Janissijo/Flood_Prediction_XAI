@@ -1,22 +1,22 @@
 target,model,n_test,pos_test,prevalence,threshold,pr_auc,roc_auc,brier,precision,recall,f1
-Next-24h River Surge (CWC Q/RWL),1. Rain + Terrain only,10220,368,0.036,0.276,0.2417,0.9011,0.0342,0.2514,0.4973,0.3339
-Next-24h River Surge (CWC Q/RWL),2. Rain + Terrain + ERA5 SM + Dams (No Rivers),10220,368,0.036,0.258,0.3968,0.9246,0.0285,0.3183,0.5353,0.3992
-Next-24h River Surge (CWC Q/RWL),3. Rivers Only (CWC RWL + Q),10220,368,0.036,0.366,0.701,0.9625,0.0187,0.6439,0.6929,0.6675
-Next-24h River Surge (CWC Q/RWL),4. Rain + Terrain + Rivers (No SM/Dams),10220,368,0.036,0.506,0.7387,0.9741,0.0173,0.7099,0.625,0.6647
-Next-24h River Surge (CWC Q/RWL),5. Full Model (Rain + Terrain + Rivers + SM + Dams),10220,368,0.036,0.392,0.7313,0.9732,0.0173,0.6632,0.6848,0.6738
-Next-24h River Surge (CWC Q/RWL),6. No-ML Rule: Today River Z-Max,10220,368,0.036,2.0,0.6318,0.9552,,0.5571,0.6495,0.5997
-Next-24h River Surge (CWC Q/RWL),7. Persistence (Today Surge),10220,368,0.036,0.5,0.3976,0.8027,0.0274,0.6196,0.6196,0.6196
-Next-72h River Surge (CWC Q/RWL),1. Rain + Terrain only,10192,633,0.0621,0.271,0.2863,0.8745,0.0547,0.2748,0.5513,0.3668
-Next-72h River Surge (CWC Q/RWL),2. Rain + Terrain + ERA5 SM + Dams (No Rivers),10192,633,0.0621,0.307,0.4189,0.8951,0.0482,0.3351,0.4897,0.3979
-Next-72h River Surge (CWC Q/RWL),3. Rivers Only (CWC RWL + Q),10192,633,0.0621,0.411,0.5826,0.9083,0.0386,0.621,0.4945,0.5506
-Next-72h River Surge (CWC Q/RWL),4. Rain + Terrain + Rivers (No SM/Dams),10192,633,0.0621,0.375,0.6074,0.9249,0.0378,0.5563,0.5387,0.5474
-Next-72h River Surge (CWC Q/RWL),5. Full Model (Rain + Terrain + Rivers + SM + Dams),10192,633,0.0621,0.417,0.6114,0.9249,0.0372,0.6276,0.5245,0.5714
-Next-72h River Surge (CWC Q/RWL),6. No-ML Rule: Today River Z-Max,10192,633,0.0621,2.0,0.5406,0.8876,,0.627,0.425,0.5066
-Next-72h River Surge (CWC Q/RWL),7. Persistence (Today Surge),10192,633,0.0621,0.5,0.31,0.693,0.0488,0.6848,0.3981,0.5035
-Next-72h Hydro Hazard (Rivers+IFI),1. Rain + Terrain only,10192,647,0.0635,0.319,0.2444,0.8549,0.0585,0.2699,0.4343,0.3329
-Next-72h Hydro Hazard (Rivers+IFI),2. Rain + Terrain + ERA5 SM + Dams (No Rivers),10192,647,0.0635,0.323,0.3804,0.886,0.051,0.3408,0.4915,0.4025
-Next-72h Hydro Hazard (Rivers+IFI),3. Rivers Only (CWC RWL + Q),10192,647,0.0635,0.302,0.5775,0.9008,0.0403,0.4933,0.5672,0.5277
-Next-72h Hydro Hazard (Rivers+IFI),4. Rain + Terrain + Rivers (No SM/Dams),10192,647,0.0635,0.299,0.5775,0.9101,0.0414,0.4511,0.592,0.512
-Next-72h Hydro Hazard (Rivers+IFI),5. Full Model (Rain + Terrain + Rivers + SM + Dams),10192,647,0.0635,0.359,0.5915,0.9137,0.0405,0.5302,0.5564,0.543
-Next-72h Hydro Hazard (Rivers+IFI),6. No-ML Rule: Today River Z-Max,10192,647,0.0635,2.0,0.5384,0.8858,,0.634,0.4204,0.5056
-Next-72h Hydro Hazard (Rivers+IFI),7. Persistence (Today Surge),10192,647,0.0635,0.5,0.3095,0.6903,0.0497,0.6902,0.3926,0.5005
+Next-24h River Surge (CWC Q/RWL),1. Rain + Terrain only,10220,376,0.0368,0.276,0.2518,0.9031,0.0343,0.261,0.5053,0.3442
+Next-24h River Surge (CWC Q/RWL),2. Rain + Terrain + ERA5 SM + Dams (No Rivers),10220,376,0.0368,0.258,0.4078,0.9262,0.0286,0.3296,0.5426,0.4101
+Next-24h River Surge (CWC Q/RWL),3. Rivers Only (CWC RWL + Q),10220,376,0.0368,0.385,0.7067,0.964,0.0187,0.6573,0.6835,0.6701
+Next-24h River Surge (CWC Q/RWL),4. Rain + Terrain + Rivers (No SM/Dams),10220,376,0.0368,0.487,0.7434,0.9747,0.0174,0.6966,0.6596,0.6776
+Next-24h River Surge (CWC Q/RWL),5. Full Model (Rain + Terrain + Rivers + SM + Dams),10220,376,0.0368,0.451,0.738,0.9743,0.0174,0.6885,0.6702,0.6792
+Next-24h River Surge (CWC Q/RWL),6. No-ML Rule: Today River Z-Max,10220,376,0.0368,2.0,0.6418,0.9579,,0.5615,0.6676,0.61
+Next-24h River Surge (CWC Q/RWL),7. Persistence (Today Surge),10220,376,0.0368,0.5,0.4077,0.8067,0.0274,0.6277,0.6277,0.6277
+Next-72h River Surge (CWC Q/RWL),1. Rain + Terrain only,10192,641,0.0629,0.271,0.2918,0.8761,0.0548,0.2811,0.5569,0.3736
+Next-72h River Surge (CWC Q/RWL),2. Rain + Terrain + ERA5 SM + Dams (No Rivers),10192,641,0.0629,0.307,0.4253,0.8965,0.0482,0.3416,0.493,0.4036
+Next-72h River Surge (CWC Q/RWL),3. Rivers Only (CWC RWL + Q),10192,641,0.0629,0.35,0.5951,0.9117,0.0381,0.5786,0.5398,0.5585
+Next-72h River Surge (CWC Q/RWL),4. Rain + Terrain + Rivers (No SM/Dams),10192,641,0.0629,0.398,0.6191,0.9276,0.0375,0.5986,0.5445,0.5703
+Next-72h River Surge (CWC Q/RWL),5. Full Model (Rain + Terrain + Rivers + SM + Dams),10192,641,0.0629,0.383,0.6229,0.9272,0.0369,0.6021,0.5476,0.5735
+Next-72h River Surge (CWC Q/RWL),6. No-ML Rule: Today River Z-Max,10192,641,0.0629,2.0,0.5549,0.8946,,0.6331,0.4415,0.5202
+Next-72h River Surge (CWC Q/RWL),7. Persistence (Today Surge),10192,641,0.0629,0.5,0.3199,0.6976,0.0486,0.6941,0.4072,0.5133
+Next-72h Hydro Hazard (Rivers+IFI),1. Rain + Terrain only,10192,655,0.0643,0.319,0.2495,0.8567,0.0586,0.2776,0.4412,0.3408
+Next-72h Hydro Hazard (Rivers+IFI),2. Rain + Terrain + ERA5 SM + Dams (No Rivers),10192,655,0.0643,0.323,0.3916,0.8878,0.0509,0.3494,0.4977,0.4106
+Next-72h Hydro Hazard (Rivers+IFI),3. Rivers Only (CWC RWL + Q),10192,655,0.0643,0.315,0.5887,0.9023,0.04,0.5223,0.571,0.5456
+Next-72h Hydro Hazard (Rivers+IFI),4. Rain + Terrain + Rivers (No SM/Dams),10192,655,0.0643,0.318,0.5937,0.9134,0.0407,0.4775,0.5832,0.5251
+Next-72h Hydro Hazard (Rivers+IFI),5. Full Model (Rain + Terrain + Rivers + SM + Dams),10192,655,0.0643,0.316,0.6013,0.9145,0.0403,0.4813,0.5893,0.5299
+Next-72h Hydro Hazard (Rivers+IFI),6. No-ML Rule: Today River Z-Max,10192,655,0.0643,2.0,0.5528,0.893,,0.6398,0.4366,0.5191
+Next-72h Hydro Hazard (Rivers+IFI),7. Persistence (Today Surge),10192,655,0.0643,0.5,0.3193,0.6948,0.0495,0.6995,0.4015,0.5102
