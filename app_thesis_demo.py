@@ -160,7 +160,9 @@ def load_assets(cache_ver: str):
     t_corr = pd.read_csv(os.path.join(TBL_DIR, "phase2_1_feature_correlations.csv"), index_col=0)
     t_pat = pd.read_csv(os.path.join(TBL_DIR, "phase2_1_district_patterns.csv"))
     t_shifts = pd.read_csv(os.path.join(TBL_DIR, "station_datum_shifts.csv"))
-    return df, centroids, norm_stats, geojson, sensors_map, topo_map, t_s25, t_on25, t_v22, t_shap, t_corr, t_pat, t_shifts
+    t_rain_seas = pd.read_csv(os.path.join(TBL_DIR, "phase2_2_rain_seasonal_eval_2025.csv"))
+    t_kseb_rain = pd.read_csv(os.path.join(TBL_DIR, "phase2_2_kseb_gauge_check.csv"))
+    return df, centroids, norm_stats, geojson, sensors_map, topo_map, t_s25, t_on25, t_v22, t_shap, t_corr, t_pat, t_shifts, t_rain_seas, t_kseb_rain
 
 
 @st.cache_data(ttl=900)
@@ -183,6 +185,24 @@ def fetch_live_feeds(centroids_json: str):
     except Exception as e:
         om_err = str(e)
 
+    # Fetch past 15d archived Previous-Runs (Day-0 realized vs Lead-1d expected) for live 14d adaptive bias calibration
+    pr_res = None
+    try:
+        now_ist = datetime.now(timezone(timedelta(hours=5, minutes=30)))
+        s_pr = (now_ist - timedelta(days=15)).strftime("%Y-%m-%d")
+        e_pr = (now_ist - timedelta(days=1)).strftime("%Y-%m-%d")
+        u_pr = (
+            f"https://previous-runs-api.open-meteo.com/v1/forecast?latitude={lats}&longitude={lons}"
+            f"&start_date={s_pr}&end_date={e_pr}"
+            "&hourly=precipitation,precipitation_previous_day1"
+            "&timezone=Asia/Kolkata"
+        )
+        req_pr = urllib.request.Request(u_pr, headers={"User-Agent": "Mozilla/5.0"})
+        with urllib.request.urlopen(req_pr, timeout=15) as rp:
+            pr_res = json.loads(rp.read().decode("utf-8"))
+    except Exception:
+        pr_res = None
+
     dam_live, dam_src = None, "Live KSEB Feed"
     try:
         req_d = urllib.request.Request(
@@ -197,7 +217,7 @@ def fetch_live_feeds(centroids_json: str):
             with open(p_cache, encoding="utf-8") as fd:
                 dam_live = json.load(fd)
             dam_src = "Local cached KSEB snapshot (fallback)"
-    return om_res, om_err, dam_live, dam_src, dists
+    return om_res, om_err, pr_res, dam_live, dam_src, dists
 
 
 def mercator_center_scale(mnx: float, mxx: float, mny: float, mxy: float, width_px: float, height_px: float, fill_frac: float = 0.88):
@@ -241,10 +261,28 @@ def parse_num(v):
         return np.nan
 
 
-def build_live_scored_frame(om_res, dam_live, dists, norm_stats, topo_map, models, feats):
+def build_live_scored_frame(om_res, pr_res, dam_live, dists, norm_stats, topo_map, models, feats):
     now_ist = datetime.now(timezone(timedelta(hours=5, minutes=30)))
     today_iso = now_ist.strftime("%Y-%m-%d")
     doy = now_ist.timetuple().tm_yday
+
+    # Compute 14-day adaptive forecast bias multipliers per district + statewide blend
+    pr_daily_by_dist = {}
+    st_act, st_fc = 0.0, 0.0
+    if isinstance(pr_res, list) and len(pr_res) == len(dists):
+        for idx, dname in enumerate(dists):
+            hr = pr_res[idx].get("hourly", {})
+            df_h = pd.DataFrame({
+                "date": [str(t)[:10] for t in hr.get("time", [])],
+                "act": pd.to_numeric(hr.get("precipitation", []), errors="coerce"),
+                "exp": pd.to_numeric(hr.get("precipitation_previous_day1", []), errors="coerce"),
+            }).dropna()
+            if len(df_h):
+                dd = df_h.groupby("date", as_index=False)[["act", "exp"]].sum()
+                pr_daily_by_dist[dname] = dd
+                st_act += float(dd["act"].tail(14).sum())
+                st_fc += float(dd["exp"].tail(14).sum())
+    state_ratio = float(np.clip((st_act + 50.0) / (st_fc + 50.0), 0.75, 2.35)) if pr_daily_by_dist else 1.0
 
     # Aggregate latest KSEB dam metrics per district cleanly
     dam_rows = {d: [] for d in dists}
@@ -298,6 +336,17 @@ def build_live_scored_frame(om_res, dam_live, dists, norm_stats, topo_map, model
         r14 = sum(rains[max(0, t_idx - 13):t_idx + 1])
         r30 = sum(rains[max(0, t_idx - 29):t_idx + 1])
         f3 = sum(rains[t_idx + 1:t_idx + 4])
+        if dname in pr_daily_by_dist:
+            dd_p = pr_daily_by_dist[dname].tail(14)
+            d_ratio = float(np.clip((dd_p["act"].sum() + 10.0) / (dd_p["exp"].sum() + 10.0), 0.75, 2.50))
+            bias_mult = round(0.5 * d_ratio + 0.5 * state_ratio, 3)
+        else:
+            bias_mult = 1.0
+        cal_fc_daily = [
+            float(np.clip(rains[i] * bias_mult, 0.0, 350.0)) if rains[i] >= 0.15 else rains[i]
+            for i in range(t_idx + 1, min(len(rains), t_idx + 4))
+        ]
+        f3_cal = sum(cal_fc_daily)
         ns = norm_stats[dname]
         tp = topo_map[dname]
 
@@ -319,6 +368,8 @@ def build_live_scored_frame(om_res, dam_live, dists, norm_stats, topo_map, model
             "rain_zscore": (r1 - ns["rain_mean"]) / ns["rain_std"],
             "water_balance_1d": r1 - et0s[t_idx],
             "forecast_rain_72h": f3,
+            "cal_forecast_rain_72h": round(f3_cal, 1),
+            "rain_bias_mult": bias_mult,
             "elevation": tp["elevation"], "slope": tp["slope"], "hand": tp["hand"], "twi": tp["twi"],
             "sin_doy": np.sin(2 * np.pi * doy / 365.25),
             "cos_doy": np.cos(2 * np.pi * doy / 365.25),
@@ -340,11 +391,21 @@ def build_live_scored_frame(om_res, dam_live, dists, norm_stats, topo_map, model
 
         w_start = max(0, t_idx - 10)
         w_end = min(len(times), t_idx + 4)
-        fc_series[dname] = pd.DataFrame({
-            "date": times[w_start:w_end],
-            "rain_mm": rains[w_start:w_end],
-            "period": ["Forecast (next 72h)" if i > t_idx else "Observed" for i in range(w_start, w_end)],
-        })
+        exp_map = {}
+        if dname in pr_daily_by_dist:
+            exp_map = dict(zip(pr_daily_by_dist[dname]["date"], pr_daily_by_dist[dname]["exp"]))
+        chart_rows = []
+        for i in range(w_start, w_end):
+            dt_i = times[i]
+            if i <= t_idx:
+                chart_rows.append({"date": dt_i, "rain_mm": rains[i], "series": "1. Actual Observed"})
+                if dt_i in exp_map:
+                    chart_rows.append({"date": dt_i, "rain_mm": float(exp_map[dt_i]), "series": "2. Expected Yesterday (Raw)"})
+            else:
+                cal_v = float(np.clip(rains[i] * bias_mult, 0.0, 350.0)) if rains[i] >= 0.15 else rains[i]
+                chart_rows.append({"date": dt_i, "rain_mm": rains[i], "series": "3. Raw Forecast (+72h)"})
+                chart_rows.append({"date": dt_i, "rain_mm": cal_v, "series": "4. Calibrated Expected (+72h)"})
+        fc_series[dname] = pd.DataFrame(chart_rows)
 
     df_live = pd.DataFrame(records)
     X_live = df_live[feats].astype(float)
@@ -396,9 +457,9 @@ def render_shap_chart(sv: np.ndarray, feats: list[str], title_txt: str):
 # =====================================================================
 # LOAD MODELS & DATA
 # =====================================================================
-CACHE_VER = "phase2_1_visual_v3"
+CACHE_VER = "phase2_2_rain_v1"
 models, explainer, FEATURES_FULL = load_models(CACHE_VER)
-df_all, centroids, norm_stats, kerala_gj, sensors_map, topo_map, t_s25, t_on25, t_v22, t_shap, t_corr, t_pat, t_shifts = load_assets(CACHE_VER)
+df_all, centroids, norm_stats, kerala_gj, sensors_map, topo_map, t_s25, t_on25, t_v22, t_shap, t_corr, t_pat, t_shifts, t_rain_seas, t_kseb_rain = load_assets(CACHE_VER)
 
 st.title("Kerala River Flood & DDMA Decision Console", anchor=False)
 st.caption("Simple map-first early-warning tool for gauge-defined river surges (`CWC Q >= +2.0 sigma` or rain-confirmed `RWL >= +2.5 sigma`).")
@@ -462,12 +523,12 @@ with tab_map:
         with c_btn1:
             refresh_live = st.button("Load / Refresh Live Feeds", type="primary", icon=":material/refresh:")
         with st.spinner("Loading live Open-Meteo weather & KSEB dams..."):
-            om_res, om_err, dam_live, dam_src, dists = fetch_live_feeds(json.dumps(centroids))
+            om_res, om_err, pr_res, dam_live, dam_src, dists = fetch_live_feeds(json.dumps(centroids))
             if om_res is not None:
-                day_df, fc_series = build_live_scored_frame(om_res, dam_live, dists, norm_stats, topo_map, models, FEATURES_FULL)
+                day_df, fc_series = build_live_scored_frame(om_res, pr_res, dam_live, dists, norm_stats, topo_map, models, FEATURES_FULL)
                 dam_upd = dam_live.get("lastUpdate", "Unknown") if isinstance(dam_live, dict) else "Unavailable"
                 status_label = f"Live ({day_df['date'].iloc[0]})"
-                sensor_banner = f"Open-Meteo OK | KSEB Dams: {dam_src} ({dam_upd}) | CWC Rivers: Offline (Dropout Calibrated)"
+                sensor_banner = f"Open-Meteo OK (14d adaptive rain active: {pr_res is not None}) | KSEB Dams: {dam_src} ({dam_upd}) | CWC Rivers: Offline (Dropout Calibrated)"
             else:
                 st.error(f"Open-Meteo live feed could not be reached ({om_err}). Switch back to Historical/2025 Replay or retry.")
 
@@ -604,7 +665,13 @@ with tab_map:
                 c_g1, c_g2, c_g3 = st.columns(3)
                 c_g1.metric("24h Surge Risk", f"{row_d['prob_24h_pct']:.1f}%")
                 c_g2.metric("72h Surge Risk", f"{row_d['prob_72h_pct']:.1f}%")
-                if pd.notna(row_d.get("dam_storage_pct_max", np.nan)):
+                if is_live:
+                    c_g3.metric(
+                        "72h Expected Rain",
+                        f"{float(row_d['cal_forecast_rain_72h']):.1f} mm",
+                        f"Raw {float(row_d['forecast_rain_72h']):.1f} mm ({float(row_d['rain_bias_mult']):.2f}x 14d bias)",
+                    )
+                elif pd.notna(row_d.get("dam_storage_pct_max", np.nan)):
                     c_g3.metric("KSEB Dam Storage", f"{float(row_d['dam_storage_pct_max']):.1f}%")
                 else:
                     c_g3.metric("3-Day Rain", f"{float(row_d['rain_3d_sum']):.1f} mm")
@@ -649,9 +716,17 @@ with tab_map:
                 fc_chart = alt.Chart(fc_df).mark_bar(cornerRadiusEnd=3).encode(
                     x=alt.X("date:N", title="Date"),
                     y=alt.Y("rain_mm:Q", title="Daily Rain (mm)"),
-                    color=alt.Color("period:N", scale=alt.Scale(domain=["Observed", "Forecast (next 72h)"], range=["#1565C0", "#EF6C00"]), legend=alt.Legend(orient="top", title="")),
-                    tooltip=["date", "period", alt.Tooltip("rain_mm:Q", format=".1f")],
-                ).properties(height=280, title=f"{sel_dist}: Recent Observed vs Next-72h Forecast Rain")
+                    xOffset="series:N",
+                    color=alt.Color(
+                        "series:N",
+                        scale=alt.Scale(
+                            domain=["1. Actual Observed", "2. Expected Yesterday (Raw)", "3. Raw Forecast (+72h)", "4. Calibrated Expected (+72h)"],
+                            range=["#1565C0", "#90A4AE", "#FFB74D", "#C62828"],
+                        ),
+                        legend=alt.Legend(orient="top", title=""),
+                    ),
+                    tooltip=["date", "series", alt.Tooltip("rain_mm:Q", format=".1f")],
+                ).properties(height=280, title=f"{sel_dist}: Past Expected vs Actual + Next-72h Calibrated Rain")
                 st.altair_chart(fc_chart, width="stretch")
 
         st.subheader("All 14 districts visual risk ranking", anchor=False)
@@ -736,6 +811,51 @@ with tab_patterns:
 
     with st.expander("View district patterns numbers"):
         st.dataframe(t_pat, hide_index=True, width="stretch")
+
+    st.divider()
+    st.subheader("Expected Forecast Rain vs Actual Realized Rain Across Seasons (2025 Test)", anchor=False)
+    st.caption(
+        "Raw Open-Meteo forecasts under-predicted 2025 Pre-Monsoon (-40%) and SW Monsoon (-52%) rainfall. "
+        "Causal 14-day adaptive bias calibration uses the past 14 days of realized-vs-forecast runs to remove seasonal drift automatically."
+    )
+    with st.container(horizontal=True):
+        st.metric("Next-72h Expected Rain Bias (2025)", "27.6 vs 27.7 mm (-0.4%)", "Raw was 16.8 mm (-39.5%)")
+        st.metric("Heavy >=50mm / 72h Hit Rate", "59.8% (CSI 0.479)", "Up from 35.7% (CSI 0.324) raw")
+        st.metric("All-Year 24h Correlation (r)", "0.775 (MAE 5.55 mm)", "Up from 0.740 (MAE 5.64 mm)")
+
+    r_col1, r_col2 = st.columns(2)
+    with r_col1:
+        sub_rs = t_rain_seas[(t_rain_seas["lead"] == "Lead +1d") & (~t_rain_seas["season"].str.startswith("0."))].copy()
+        rs_act = sub_rs[sub_rs["method"] == "Raw Open-Meteo"][["season", "actual_mean"]].rename(columns={"actual_mean": "mm_day"}).assign(Series="1. Actual Rain (Day 0)")
+        rs_raw = sub_rs[sub_rs["method"] == "Raw Open-Meteo"][["season", "pred_mean"]].rename(columns={"pred_mean": "mm_day"}).assign(Series="2. Raw Forecast (24h)")
+        rs_adp = sub_rs[sub_rs["method"] == "14d Adaptive Calibrated"][["season", "pred_mean"]].rename(columns={"pred_mean": "mm_day"}).assign(Series="3. 14d Adaptive Calibrated")
+        rs_all = pd.concat([rs_act, rs_raw, rs_adp], ignore_index=True)
+        rs_chart = alt.Chart(rs_all).mark_bar(cornerRadiusEnd=3).encode(
+            x=alt.X("season:N", title=""),
+            y=alt.Y("mm_day:Q", title="Mean Daily Rainfall (mm/day, 2025)"),
+            xOffset="Series:N",
+            color=alt.Color("Series:N", scale=alt.Scale(domain=["1. Actual Rain (Day 0)", "2. Raw Forecast (24h)", "3. 14d Adaptive Calibrated"], range=["#1565C0", "#90A4AE", "#EF6C00"]), legend=alt.Legend(orient="top", title="")),
+            tooltip=["season", "Series", alt.Tooltip("mm_day:Q", format=".2f")],
+        ).properties(height=320, title="Seasonal 2025 Test: Actual vs Raw vs Calibrated Expected Rain")
+        st.altair_chart(rs_chart, width="stretch")
+
+    with r_col2:
+        kg_sw = t_kseb_rain[t_kseb_rain["season"] == "3. SW Monsoon (Jun-Sep)"].copy()
+        kg_m = kg_sw.melt(
+            id_vars=["dam_gauge", "district"],
+            value_vars=["gauge_mean_mm", "open_meteo_mean_mm"],
+            var_name="Source",
+            value_name="mm_day",
+        )
+        kg_m["Source"] = kg_m["Source"].map({"gauge_mean_mm": "Physical KSEB Catchment Gauge", "open_meteo_mean_mm": "Open-Meteo District Centroid"})
+        kg_chart = alt.Chart(kg_m).mark_bar(cornerRadiusEnd=3).encode(
+            y=alt.Y("dam_gauge:N", sort=alt.EncodingSortField("mm_day", order="descending"), title=""),
+            x=alt.X("mm_day:Q", title="SW Monsoon Mean Rain (mm/day, 2020–2025)"),
+            yOffset="Source:N",
+            color=alt.Color("Source:N", scale=alt.Scale(domain=["Physical KSEB Catchment Gauge", "Open-Meteo District Centroid"], range=["#C62828", "#42A5F5"]), legend=alt.Legend(orient="top", title="")),
+            tooltip=["dam_gauge", "district", "Source", alt.Tooltip("mm_day:Q", format=".1f")],
+        ).properties(height=320, title="Highland Catchment Check: Physical KSEB Gauges vs Gridded Centroid")
+        st.altair_chart(kg_chart, width="stretch")
 
 # =====================================================================
 # TAB 3: HONEST AUDIT & SEALED 2025 VERIFICATION

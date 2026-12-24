@@ -1,0 +1,29 @@
+dam_gauge,district,season,days,gauge_mean_mm,open_meteo_mean_mm,pearson_r
+Anathode,Pathanamthitta,1. Winter (Jan-Feb),293,0.56,2.33,0.044
+Anathode,Pathanamthitta,2. Pre-Monsoon (Mar-May),433,10.21,10.69,0.53
+Anathode,Pathanamthitta,3. SW Monsoon (Jun-Sep),631,28.53,14.87,0.471
+Anathode,Pathanamthitta,4. NE Monsoon (Oct-Dec),506,10.16,11.58,0.325
+Banasura Sagar,Wayanad,1. Winter (Jan-Feb),293,0.26,0.57,0.082
+Banasura Sagar,Wayanad,2. Pre-Monsoon (Mar-May),433,5.59,4.27,0.572
+Banasura Sagar,Wayanad,3. SW Monsoon (Jun-Sep),613,21.15,9.19,0.446
+Banasura Sagar,Wayanad,4. NE Monsoon (Oct-Dec),507,3.67,4.18,0.216
+Idamalayar,Idukki,1. Winter (Jan-Feb),293,0.69,1.2,0.103
+Idamalayar,Idukki,2. Pre-Monsoon (Mar-May),433,9.06,8.32,0.629
+Idamalayar,Idukki,3. SW Monsoon (Jun-Sep),631,22.49,16.89,0.486
+Idamalayar,Idukki,4. NE Monsoon (Oct-Dec),507,9.27,8.62,0.345
+Idukki,Idukki,1. Winter (Jan-Feb),293,0.89,1.2,0.085
+Idukki,Idukki,2. Pre-Monsoon (Mar-May),433,7.1,8.32,0.62
+Idukki,Idukki,3. SW Monsoon (Jun-Sep),631,18.98,16.89,0.593
+Idukki,Idukki,4. NE Monsoon (Oct-Dec),507,6.93,8.62,0.329
+Kakkayam,Kozhikode,1. Winter (Jan-Feb),235,0.34,0.81,0.398
+Kakkayam,Kozhikode,2. Pre-Monsoon (Mar-May),341,9.33,10.52,0.6
+Kakkayam,Kozhikode,3. SW Monsoon (Jun-Sep),479,40.31,23.46,0.47
+Kakkayam,Kozhikode,4. NE Monsoon (Oct-Dec),415,10.29,10.5,0.43
+Pamba,Pathanamthitta,1. Winter (Jan-Feb),293,0.21,2.33,0.154
+Pamba,Pathanamthitta,2. Pre-Monsoon (Mar-May),431,8.32,10.73,0.49
+Pamba,Pathanamthitta,3. SW Monsoon (Jun-Sep),631,21.96,14.87,0.475
+Pamba,Pathanamthitta,4. NE Monsoon (Oct-Dec),507,8.93,11.62,0.316
+Sholayar,Thrissur,1. Winter (Jan-Feb),293,0.38,0.6,0.165
+Sholayar,Thrissur,2. Pre-Monsoon (Mar-May),433,7.19,8.39,0.602
+Sholayar,Thrissur,3. SW Monsoon (Jun-Sep),631,22.14,14.82,0.533
+Sholayar,Thrissur,4. NE Monsoon (Oct-Dec),507,7.32,6.84,0.409
