@@ -1,0 +1,516 @@
+{
+    "lastUpdate": "23.12.2026",
+    "dams": [
+        {
+            "id": "3",
+            "name": "Anathode",
+            "officialName": "KAKKI – ANATHODE",
+            "MWL": "981.46",
+            "FRL": "981.46",
+            "liveStorageAtFRL": "446.51",
+            "ruleLevel": "981.46",
+            "blueLevel": "979.46",
+            "orangeLevel": "980.46",
+            "redLevel": "980.96",
+            "latitude": 9.341667,
+            "longitude": 77.15,
+            "data": [
+                {
+                    "date": "23.12.2026",
+                    "waterLevel": "971.70",
+                    "liveStorage": "300.60",
+                    "storagePercentage": "67.32",
+                    "inflow": "",
+                    "powerHouseDischarge": "",
+                    "spillwayRelease": "0",
+                    "totalOutflow": "",
+                    "rainfall": "",
+                    "remarks": "All gates are in closed position"
+                }
+            ],
+            "source": "KSEB",
+            "district": "Pathanamthitta"
+        },
+        {
+            "id": "10",
+            "name": "Pamba",
+            "officialName": "PAMBA",
+            "MWL": "986.33",
+            "FRL": "986.33",
+            "liveStorageAtFRL": "31.15",
+            "ruleLevel": "",
+            "blueLevel": "982.00",
+            "orangeLevel": "983.50",
+            "redLevel": "984.50",
+            "latitude": 9.3906,
+            "longitude": 77.1598,
+            "data": [
+                {
+                    "date": "23.12.2026",
+                    "waterLevel": "972.05",
+                    "liveStorage": "8.36",
+                    "storagePercentage": "26.84",
+                    "inflow": "",
+                    "powerHouseDischarge": "",
+                    "spillwayRelease": "0",
+                    "totalOutflow": "",
+                    "rainfall": "",
+                    "remarks": ""
+                }
+            ],
+            "source": "KSEB",
+            "district": "Pathanamthitta"
+        },
+        {
+            "id": "16",
+            "name": "Moozhiyar",
+            "officialName": "MOOZHIYAR",
+            "MWL": "192.63",
+            "FRL": "192.63",
+            "liveStorageAtFRL": "1.16",
+            "ruleLevel": "",
+            "blueLevel": "",
+            "orangeLevel": "",
+            "redLevel": "190",
+            "latitude": 9.308,
+            "longitude": 77.0656,
+            "data": [
+                {
+                    "date": "23.12.2026",
+                    "waterLevel": "186.40",
+                    "liveStorage": "0.41",
+                    "storagePercentage": "34.91",
+                    "inflow": "",
+                    "powerHouseDischarge": "",
+                    "spillwayRelease": "0",
+                    "totalOutflow": "",
+                    "rainfall": "",
+                    "remarks": "All gates are in closed condition"
+                }
+            ],
+            "source": "KSEB",
+            "district": "Pathanamthitta"
+        },
+        {
+            "id": "1",
+            "name": "Idukki",
+            "officialName": "IDUKKI",
+            "MWL": "732.43",
+            "FRL": "732.43",
+            "liveStorageAtFRL": "1459.49",
+            "ruleLevel": "732.43",
+            "blueLevel": "730.00",
+            "orangeLevel": "731.82",
+            "redLevel": "732.13",
+            "latitude": 9.8436,
+            "longitude": 76.9762,
+            "data": [
+                {
+                    "date": "23.12.2026",
+                    "waterLevel": "720.77",
+                    "liveStorage": "859.18",
+                    "storagePercentage": "58.87",
+                    "inflow": "",
+                    "powerHouseDischarge": "",
+                    "spillwayRelease": "0",
+                    "totalOutflow": "",
+                    "rainfall": "",
+                    "remarks": ""
+                }
+            ],
+            "source": "KSEB",
+            "district": "Idukki"
+        },
+        {
+            "id": "6",
+            "name": "Mattupetty",
+            "officialName": "MADUPETTY",
+            "MWL": "1599.59",
+            "FRL": "1599.59",
+            "liveStorageAtFRL": "54.770",
+            "ruleLevel": "",
+            "blueLevel": "1596.00",
+            "orangeLevel": "1597.00",
+            "redLevel": "1598.00",
+            "latitude": 10.1063,
+            "longitude": 77.1238,
+            "data": [
+                {
+                    "date": "23.12.2026",
+                    "waterLevel": "1583.95",
+                    "liveStorage": "20.22",
+                    "storagePercentage": "36.92",
+                    "inflow": "",
+                    "powerHouseDischarge": "",
+                    "spillwayRelease": "0",
+                    "totalOutflow": "",
+                    "rainfall": "",
+                    "remarks": "Sluice discharge =0.00 MCM"
+                }
+            ],
+            "source": "KSEB",
+            "district": "Idukki"
+        },
+        {
+            "id": "7",
+            "name": "Anayirankal",
+            "officialName": "ANAYIRANKAL",
+            "MWL": "1207.02",
+            "FRL": "1207.02",
+            "liveStorageAtFRL": "49.83",
+            "ruleLevel": "",
+            "blueLevel": "1205.02",
+            "orangeLevel": "1206.02",
+            "redLevel": "1207.02",
+            "latitude": 10.009515341318457,
+            "longitude": 77.20724298186308,
+            "data": [
+                {
+                    "date": "23.12.2026",
+                    "waterLevel": "1203.26",
+                    "liveStorage": "33.37",
+                    "storagePercentage": "66.96",
+                    "inflow": "",
+                    "powerHouseDischarge": "",
+                    "spillwayRelease": "0",
+                    "totalOutflow": "",
+                    "rainfall": "",
+                    "remarks": "(Sluice gate fully closed @ 4.00 pm on 05.06.'26)"
+                }
+            ],
+            "source": "KSEB",
+            "district": "Idukki"
+        },
+        {
+            "id": "8",
+            "name": "Ponmudi",
+            "officialName": "PONMUDI",
+            "MWL": "707.75",
+            "FRL": "707.75",
+            "liveStorageAtFRL": "47.40",
+            "ruleLevel": "",
+            "blueLevel": "704.50",
+            "orangeLevel": "705.50",
+            "redLevel": "706.50",
+            "latitude": 9.9604,
+            "longitude": 77.0565,
+            "data": [
+                {
+                    "date": "23.12.2026",
+                    "waterLevel": "704.40",
+                    "liveStorage": "39.03",
+                    "storagePercentage": "82.34",
+                    "inflow": "",
+                    "powerHouseDischarge": "",
+                    "spillwayRelease": "0",
+                    "totalOutflow": "",
+                    "rainfall": "",
+                    "remarks": "All radial gates are in closed position"
+                }
+            ],
+            "source": "KSEB",
+            "district": "Idukki"
+        },
+        {
+            "id": "12",
+            "name": "Kundala",
+            "officialName": "KUNDALA",
+            "MWL": "1758.69",
+            "FRL": "1758.69",
+            "liveStorageAtFRL": "7.65",
+            "ruleLevel": "",
+            "blueLevel": "1755",
+            "orangeLevel": "1756",
+            "redLevel": "1757",
+            "latitude": 10.14358754366575,
+            "longitude": 77.19868256414041,
+            "data": [
+                {
+                    "date": "23.12.2026",
+                    "waterLevel": "1757.45",
+                    "liveStorage": "6.52",
+                    "storagePercentage": "85.16",
+                    "inflow": "",
+                    "powerHouseDischarge": "",
+                    "spillwayRelease": "1.02",
+                    "totalOutflow": "",
+                    "rainfall": "",
+                    "remarks": "Sluice discharge = 0.00 MCM. Gate No.2,3 &4- 10 cm opened"
+                }
+            ],
+            "source": "KSEB",
+            "district": "Idukki"
+        },
+        {
+            "id": "13",
+            "name": "Kallarkutty",
+            "officialName": "KALLARKUTTY",
+            "MWL": "456.25",
+            "FRL": "456.25",
+            "liveStorageAtFRL": "6.43",
+            "ruleLevel": "",
+            "blueLevel": "",
+            "orangeLevel": "",
+            "redLevel": "455",
+            "latitude": 9.98,
+            "longitude": 77.001389,
+            "data": [
+                {
+                    "date": "23.12.2026",
+                    "waterLevel": "453.45",
+                    "liveStorage": "4.48",
+                    "storagePercentage": "69.60",
+                    "inflow": "",
+                    "powerHouseDischarge": "",
+                    "spillwayRelease": "0",
+                    "totalOutflow": "",
+                    "rainfall": "",
+                    "remarks": "Gate No. 1 to 5-closed"
+                }
+            ],
+            "source": "KSEB",
+            "district": "Idukki"
+        },
+        {
+            "id": "14",
+            "name": "Erattayar",
+            "officialName": "ERATTAYAR",
+            "MWL": "754.38",
+            "FRL": "754.38",
+            "liveStorageAtFRL": "5.29",
+            "ruleLevel": "",
+            "blueLevel": "",
+            "orangeLevel": "",
+            "redLevel": "748.28",
+            "latitude": 9.8103,
+            "longitude": 77.106,
+            "data": [
+                {
+                    "date": "23.12.2026",
+                    "waterLevel": "746.90",
+                    "liveStorage": "0.67",
+                    "storagePercentage": "12.74",
+                    "inflow": "",
+                    "powerHouseDischarge": "",
+                    "spillwayRelease": "0",
+                    "totalOutflow": "",
+                    "rainfall": "",
+                    "remarks": "All gates are in closed position."
+                }
+            ],
+            "source": "KSEB",
+            "district": "Idukki"
+        },
+        {
+            "id": "15",
+            "name": "Pambla",
+            "officialName": "LOWER PERIYAR",
+            "MWL": "253.00",
+            "FRL": "253.00",
+            "liveStorageAtFRL": "4.55",
+            "ruleLevel": "",
+            "blueLevel": "",
+            "orangeLevel": "",
+            "redLevel": "252.00",
+            "latitude": 9.962,
+            "longitude": 76.9568,
+            "data": [
+                {
+                    "date": "23.12.2026",
+                    "waterLevel": "248.50",
+                    "liveStorage": "2.71",
+                    "storagePercentage": "59.45",
+                    "inflow": "",
+                    "powerHouseDischarge": "",
+                    "spillwayRelease": "0",
+                    "totalOutflow": "",
+                    "rainfall": "",
+                    "remarks": "All spillway gates are in closed position"
+                }
+            ],
+            "source": "KSEB",
+            "district": "Idukki"
+        },
+        {
+            "id": "17",
+            "name": "Kallar",
+            "officialName": "KALLAR",
+            "MWL": "824.48",
+            "FRL": "824.48",
+            "liveStorageAtFRL": "0.76",
+            "ruleLevel": "",
+            "blueLevel": "",
+            "orangeLevel": "",
+            "redLevel": "823.50",
+            "latitude": 9.8255,
+            "longitude": 77.1562,
+            "data": [
+                {
+                    "date": "23.12.2026",
+                    "waterLevel": "819.60",
+                    "liveStorage": "0.16",
+                    "storagePercentage": "21.28",
+                    "inflow": "",
+                    "powerHouseDischarge": "",
+                    "spillwayRelease": "0",
+                    "totalOutflow": "",
+                    "rainfall": "",
+                    "remarks": "All gates are in closed position."
+                }
+            ],
+            "source": "KSEB",
+            "district": "Idukki"
+        },
+        {
+            "id": "2",
+            "name": "Idamalayar",
+            "officialName": "IDAMALAYAR",
+            "MWL": "169.00",
+            "FRL": "169.00",
+            "liveStorageAtFRL": "1017.80",
+            "ruleLevel": "169.00",
+            "blueLevel": "167.50",
+            "orangeLevel": "168.00",
+            "redLevel": "168.50",
+            "latitude": 10.221867602366947,
+            "longitude": 76.70603684268934,
+            "data": [
+                {
+                    "date": "23.12.2026",
+                    "waterLevel": "157.46",
+                    "liveStorage": "691.50",
+                    "storagePercentage": "67.94",
+                    "inflow": "",
+                    "powerHouseDischarge": "",
+                    "spillwayRelease": "0",
+                    "totalOutflow": "",
+                    "rainfall": "",
+                    "remarks": "All gates are in closed position"
+                }
+            ],
+            "source": "KSEB",
+            "district": "Ernakulam"
+        },
+        {
+            "id": "5",
+            "name": "Sholayar",
+            "officialName": "SHOLAYAR",
+            "MWL": "811.68",
+            "FRL": "811.68",
+            "liveStorageAtFRL": "149.09",
+            "ruleLevel": "",
+            "blueLevel": "810.16",
+            "orangeLevel": "810.77",
+            "redLevel": "811.07",
+            "latitude": 10.3178,
+            "longitude": 76.7342,
+            "data": [
+                {
+                    "date": "23.12.2026",
+                    "waterLevel": "808.30",
+                    "liveStorage": "119.91",
+                    "storagePercentage": "80.43",
+                    "inflow": "",
+                    "powerHouseDischarge": "",
+                    "spillwayRelease": "0",
+                    "totalOutflow": "",
+                    "rainfall": "",
+                    "remarks": ""
+                }
+            ],
+            "source": "KSEB",
+            "district": "Thrissur"
+        },
+        {
+            "id": "11",
+            "name": "Poringalkuthu",
+            "officialName": "PORINGALKUTHU",
+            "MWL": "423.98",
+            "FRL": "423.98",
+            "liveStorageAtFRL": "30.3",
+            "ruleLevel": "",
+            "blueLevel": "421",
+            "orangeLevel": "422",
+            "redLevel": "423",
+            "latitude": 10.3152,
+            "longitude": 76.6344,
+            "data": [
+                {
+                    "date": "23.12.2026",
+                    "waterLevel": "412.75",
+                    "liveStorage": "6.11",
+                    "storagePercentage": "20.17",
+                    "inflow": "",
+                    "powerHouseDischarge": "",
+                    "spillwayRelease": "0",
+                    "totalOutflow": "",
+                    "rainfall": "",
+                    "remarks": "All crest gates and Sluice gates are in closed condition."
+                }
+            ],
+            "source": "KSEB",
+            "district": "Thrissur"
+        },
+        {
+            "id": "9",
+            "name": "Kakkayam",
+            "officialName": "KUTTIYADI (KAKKAYAM)",
+            "MWL": "758.04",
+            "FRL": "758.04",
+            "liveStorageAtFRL": "33.98",
+            "ruleLevel": "",
+            "blueLevel": "755.50",
+            "orangeLevel": "756.50",
+            "redLevel": "757.50",
+            "latitude": 11.551,
+            "longitude": 75.925,
+            "data": [
+                {
+                    "date": "23.12.2026",
+                    "waterLevel": "754.62",
+                    "liveStorage": "25.44",
+                    "storagePercentage": "74.88",
+                    "inflow": "",
+                    "powerHouseDischarge": "",
+                    "spillwayRelease": "0",
+                    "totalOutflow": "",
+                    "rainfall": "",
+                    "remarks": "All spillway gates are in closed position"
+                }
+            ],
+            "source": "KSEB",
+            "district": "Kozhikode"
+        },
+        {
+            "id": "4",
+            "name": "Banasura Sagar",
+            "officialName": "BANASURASAGAR (K A S)",
+            "MWL": "770",
+            "FRL": "770",
+            "liveStorageAtFRL": "201.00",
+            "ruleLevel": "775.60",
+            "blueLevel": "774.10",
+            "orangeLevel": "774.60",
+            "redLevel": "775.10",
+            "latitude": 11.6709,
+            "longitude": 75.9504,
+            "data": [
+                {
+                    "date": "23.12.2026",
+                    "waterLevel": "770.45",
+                    "liveStorage": "140.15",
+                    "storagePercentage": "69.73",
+                    "inflow": "",
+                    "powerHouseDischarge": "",
+                    "spillwayRelease": "0",
+                    "totalOutflow": "",
+                    "rainfall": "",
+                    "remarks": "Control shaft gate (Tunnel) opened 50% on 21.12.2026 at 3.45 pm. Tunnel discharge/ day: 0.48 MCM Yellow മǰ Dams that currently release controlled amounts of water as precautionary measure (̲ ൻകͭ തലിെ˂ ഭാഗമായി നിലവിൽ നിയ ʜിത അളവിൽ െവыം ˅റേȳെōാюōി വിǳʱ അണെōǸകൾ) ūമ ന̹ ർ (1) അണെōǷ് Name of the Dam (2) ജി Η District (3) പരമാവധി ജലനിര˔് (മീѳർ) FRL in metre (4) ഇʱെȳ ജലനിര˔് Today's Water Level (5) ഇʱ് നിലനിർȳാ Κʱ പരമാവധി ജലനിര˔് rule level (ft/m) (6) സംഭരണ േശഷി Total Live Storage at FRL (MCM) (10) നിലവിൽ സംഭരിōെ˔Ƿ ജലȳിെ˂ അളവ് Live Storage (MCM) (11) നിലവിെല സംഭരണ ശതമാനം Percentage Storage (12) നിലവിൽ˅റ ȳ് വിǳʱ െവыം Current Spillway Release (cumecs) (13) അധിക വിവരƹൾ Remarks (14) Blue നീല 1st Stage of alert ഒʱാംഘǷ ̲ ʱ റിയി˔് Orange ഓറǥ് 2nd Stage of alert രȗാംഘǷ ̲ ʱ റിയി˔് Red Ƽവ˔് 3rd Stage of alert ̳ ʱ ാംഘǷ ̲ ʱ റിയി˔്"
+                }
+            ],
+            "source": "KSEB",
+            "district": "Wayanad"
+        }
+    ],
+    "sourceUrl": "https://sdma.kerala.gov.in/wp-content/uploads/2026/12/KSEB-SITE-21.pdf"
+}

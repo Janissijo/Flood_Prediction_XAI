@@ -1,15 +1,15 @@
 district,total_days,hazard_72h_days,base_rate_pct,rwl_coverage_pct,has_kseb_dams,median_3d_rain_on_hazard_mm,median_3d_rain_normal_mm,median_root_sm_on_hazard,median_rwl_z_on_hazard,hazard_rate_when_rain3d_100_wet_pct,rain3d_100_wet_days
-Alappuzha,2554,393,15.39,96.2,Yes,58.0,9.7,0.406,1.57,57.3,143
-Ernakulam,2554,348,13.63,94.6,Yes,64.8,10.7,0.488,1.96,63.2,155
-Idukki,2554,293,11.47,99.0,Yes,38.3,10.1,0.486,2.49,46.4,28
-Kannur,2554,282,11.04,95.8,No (Unregulated/Irrigation),71.1,4.4,0.49,1.84,48.2,226
-Kasaragod,2554,344,13.47,88.8,No (Unregulated/Irrigation),99.4,2.7,0.491,1.97,61.6,276
-Kollam,2554,228,8.93,97.5,No (Unregulated/Irrigation),47.4,8.6,0.487,2.02,46.9,64
-Kottayam,2554,393,15.39,76.5,No (Unregulated/Irrigation),51.3,11.3,0.487,0.9,45.9,133
-Kozhikode,2554,329,12.88,96.9,Yes,67.9,5.3,0.466,1.85,60.7,168
-Malappuram,2554,340,13.31,96.6,No (Unregulated/Irrigation),60.1,5.3,0.487,1.97,60.6,99
-Palakkad,2554,344,13.47,98.4,No (Unregulated/Irrigation),41.4,5.4,0.486,1.87,67.5,40
-Pathanamthitta,2554,452,17.7,96.2,Yes,48.2,9.4,0.485,1.33,57.3,82
-Thiruvananthapuram,2554,386,15.11,98.7,No (Unregulated/Irrigation),37.0,5.2,0.275,1.62,81.5,27
-Thrissur,2554,323,12.65,94.9,Yes,63.2,7.7,0.488,2.47,68.8,128
-Wayanad,2554,284,11.12,93.3,Yes,43.0,4.2,0.487,1.8,63.5,74
+Alappuzha,2554,304,11.9,96.5,Yes,58.6,10.9,0.407,0.98,49.0,143
+Ernakulam,2554,303,11.86,95.3,Yes,68.2,11.3,0.489,1.29,60.6,155
+Idukki,2554,204,7.99,99.1,Yes,41.2,10.8,0.488,1.75,42.9,28
+Kannur,2554,179,7.01,97.0,No (Unregulated/Irrigation),70.4,5.3,0.491,1.23,31.9,226
+Kasaragod,2554,287,11.24,89.1,No (Unregulated/Irrigation),114.7,3.2,0.489,1.52,57.2,276
+Kollam,2554,179,7.01,97.6,No (Unregulated/Irrigation),48.2,9.0,0.483,1.03,29.7,64
+Kottayam,2554,357,13.98,77.0,No (Unregulated/Irrigation),48.8,11.7,0.488,0.77,41.4,133
+Kozhikode,2554,287,11.24,97.5,Yes,67.9,6.0,0.466,1.67,53.6,168
+Malappuram,2554,271,10.61,97.8,No (Unregulated/Irrigation),59.4,6.0,0.487,1.41,49.5,99
+Palakkad,2554,288,11.28,98.4,No (Unregulated/Irrigation),41.8,6.2,0.486,1.42,62.5,40
+Pathanamthitta,2554,378,14.8,96.5,Yes,45.9,10.5,0.488,0.89,51.2,82
+Thiruvananthapuram,2554,306,11.98,98.8,No (Unregulated/Irrigation),35.0,5.7,0.269,0.73,59.3,27
+Thrissur,2554,269,10.53,95.2,Yes,64.2,8.3,0.487,1.98,62.5,128
+Wayanad,2554,209,8.18,93.6,Yes,33.3,4.8,0.483,0.1,43.2,74

@@ -10,7 +10,7 @@ import json, os, time, urllib.request
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import pandas as pd
 
-DATA = r"D:\FLOOD\Data"
+DATA = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "Data")
 centroids = json.load(open(os.path.join(DATA, "kerala_district_centroids.json"), encoding="utf-8"))
 
 def fetch_json(url, timeout=30):

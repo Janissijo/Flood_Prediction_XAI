@@ -11,7 +11,7 @@ Fetch & cache open, verifiable external datasets for Phase 2 (2018-2024) Kerala 
 import json, os, time, urllib.request, io
 import pandas as pd
 
-BASE = r"D:\FLOOD"
+BASE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DATA = os.path.join(BASE, "Data")
 DAMS_DIR = os.path.join(DATA, "dams_cache")
 os.makedirs(os.path.join(DAMS_DIR, "kseb"), exist_ok=True)

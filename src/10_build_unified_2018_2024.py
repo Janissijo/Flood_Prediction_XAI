@@ -1,23 +1,27 @@
 """
 10_build_unified_2018_2024.py
 ------------------------------
-Build the unified, zero-leakage 2018-2024 multi-source Kerala Flood & DDMA Decision Dataset:
-- Fixes sensor datum-jumps & typo spikes causally (no future leakage):
-    1) Rejects corrupt hourly spikes (< -2 m or > 50 m single-hour jump vs rolling 7d median)
-    2) Applies causal regime-shift detrending on RWL whenever 10-day causal median shifts > 2.5 m
-    3) Anchors physical river flood surge target to datum-invariant CWC Discharge (Q >= +2.0 sigma)
-       (with rainfall-confirmed cleaned RWL fallback only when Q is absent)
-- Combines CHIRPS (2018-2024), Open-Meteo ERA5-Land soil moisture (0-7, 7-28, 28-100, 100-255 cm),
-  CWC (031 + 009 Cauvery) + Kerala SW rivers, 18 KSEB dams (Aug 2020 - 2024), and Terrain.
+Build the unified, zero-leakage 2018-2024 Kerala Flood & DDMA Dataset:
+- Uses continuous CWC (Basin-031 + Basin-009 Cauvery) hourly RWL and daily Discharge (Q)
+  across all 7 years (excludes Kerala SW telemetry due to 2023 blackout and ultrasonic
+  air-gap polarity inversions, and excludes CWC reservoir elevation gauges).
+- Replaces heuristic regime resets with a documented, auditable per-station datum offset
+  table (outputs/tables/station_datum_shifts.csv) plus isolated hourly typo filtering,
+  preserving multi-day flood crests (e.g., Pathanamthitta Aug 15-20, 2018).
+- Fits ALL normalization stats (rain, ERA5-Land SM, CWC Q, AND CWC RWL) strictly on
+  2018-2021 (TRAIN_END) — zero 2022-2024 leakage.
+- Saves per-district normalization metadata to Data/phase2_norm_stats.json for clean UI use.
 """
 
 import datetime, glob, json, os, re
 import numpy as np
 import pandas as pd
 
-BASE = r"D:\FLOOD"
+BASE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DATA = os.path.join(BASE, "Data")
 DAMS_DIR = os.path.join(DATA, "dams_cache")
+OUT_TBL = os.path.join(BASE, "outputs", "tables")
+os.makedirs(OUT_TBL, exist_ok=True)
 
 DISTRICTS = [
     "Alappuzha", "Ernakulam", "Idukki", "Kannur", "Kasaragod", "Kollam",
@@ -25,7 +29,28 @@ DISTRICTS = [
     "Thiruvananthapuram", "Thrissur", "Wayanad"
 ]
 
-TRAIN_END = "2021-12-31"  # Baseline normalization stats fit strictly on 2018-2021 Train split!
+TRAIN_END = "2021-12-31"
+
+# Documented CWC datum corrections verified directly from raw CWC hourly series (2018-2024):
+# Each entry aligns arbitrary-100m / missing-RL_of_zeroGauge regimes to a single station datum
+# without altering any gradual flood wave (minimum regime jump >= 10m except PALAKADAVU fixed by date).
+CWC_DATUM_CORRECTIONS = [
+    {"station": "CWC:ADKASTHALA",      "rule": "val < 65.0",  "offset_m": +53.60, "note": "Align 2023-24 gauge height (~38.1m) to 2018-22 datum (~91.7m)"},
+    {"station": "CWC:ARKKANNUR",       "rule": "val < 50.0",  "offset_m": +58.60, "note": "Align 2022-24 gauge height (~23.8m) to 2018-21 datum (~82.4m)"},
+    {"station": "CWC:ARUVIPURAM",      "rule": "val < 45.0",  "offset_m": +86.20, "note": "Align 2021-24 gauge height (~5.0m) to 2018-20 datum (~91.2m)"},
+    {"station": "CWC:CHAKKALAKUTH",    "rule": "val < 7.0",   "offset_m": +10.00, "note": "Add RL_of_zeroGauge (+10.0m) where omitted"},
+    {"station": "CWC:KONDAZHY",        "rule": "val < 12.0",  "offset_m": +29.60, "note": "Align 2019 low-zero regime (~0.4m) to 2020-24 datum (~30.0m)"},
+    {"station": "CWC:KOTTAPURAM",      "rule": "val < 8.0",   "offset_m": +14.30, "note": "Align 2019 low-zero regime (~1.0m) to 2020-24 datum (~15.3m)"},
+    {"station": "CWC:KOTTATHARA",      "rule": "val < 100.0", "offset_m": +288.00,"note": "Add RL_of_zeroGauge (+288.0m MSL) where omitted in 2018"},
+    {"station": "CWC:MANAKKAD",        "rule": "val < 15.0",  "offset_m": +32.00, "note": "Add RL_of_zeroGauge (+32.0m) where omitted in 2019"},
+    {"station": "CWC:MANIKAL",         "rule": "val < 30.0",  "offset_m": +75.00, "note": "Add RL_of_zeroGauge (+75.0m) where omitted in 2024"},
+    {"station": "CWC:PALAKADAVU",      "rule": "date >= 2022-06-01", "offset_m": +4.10, "note": "Exact step change on 2022-06-01 (5.25m -> 1.08m)"},
+    {"station": "CWC:PALLIPPADY",      "rule": "val < 10.0",  "offset_m": +19.00, "note": "Align rare low-zero hours (<10m) to 20.3m datum"},
+    {"station": "CWC:POOKKAYAM",       "rule": "val < 15.0",  "offset_m": +29.00, "note": "Add RL_of_zeroGauge (+29.0m) where omitted"},
+    {"station": "CWC:THOTTATHINKADAVU","rule": "val < 13.0",  "offset_m": +16.70, "note": "Align local depth (~4.7m) to ~21.4m datum"},
+    {"station": "CWC:VELLAIKADAVU",    "rule": "val < 45.0",  "offset_m": +82.80, "note": "Align 2022-24 gauge height (~8.0m) to 2018-21 datum (~90.8m)"},
+]
+EXCLUDED_RESERVOIR_STATIONS = {"CWC:IDAMALAYAR RESERVOIR", "CWC:IDUKKI (EB)/IDUKKI ARCH RESERVOIR"}
 
 def norm_dist(s):
     if pd.isna(s):
@@ -46,9 +71,7 @@ def parse_doy_date(d_str):
     except ValueError:
         return (datetime.date(y, 1, 1) + datetime.timedelta(days=d - 1)).strftime("%Y-%m-%d")
 
-# ---------------------------------------------------------
 # 1. CHIRPS 2018-2024
-# ---------------------------------------------------------
 print("1. Cleaning CHIRPS 2018-2024...", flush=True)
 df_chirps = pd.read_csv(os.path.join(DATA, "kerala_districts_daily_chirps_2018_2024_real.csv"))
 df_chirps["date"] = [parse_doy_date(x) for x in df_chirps["date"]]
@@ -69,15 +92,13 @@ for d, grp in df_chirps.groupby("district", sort=False):
     grp["rain_14d_sum"] = r.rolling(14, min_periods=1).sum()
     grp["rain_30d_sum"] = r.rolling(30, min_periods=1).sum()
     grp["rain_burst_ratio"] = grp["rain_3d_sum"] / (grp["rain_30d_sum"] + 1.0)
-    mu = rain_stats[d]["mean"]
+    mu = float(rain_stats[d]["mean"])
     sd = max(float(rain_stats[d]["std"]), 1e-4)
     grp["rain_zscore"] = (r - mu) / sd
     ch_parts.append(grp)
 df_chirps = pd.concat(ch_parts, ignore_index=True)
 
-# ---------------------------------------------------------
 # 2. Open-Meteo ERA5-Land Soil Moisture + ET0
-# ---------------------------------------------------------
 print("2. Loading Open-Meteo ERA5-Land Soil Moisture (2018-2024)...", flush=True)
 df_sm = pd.read_parquet(os.path.join(DATA, "open_meteo_soil_weather_2018_2024.parquet"))
 df_sm["district"] = df_sm["district"].map(norm_dist)
@@ -97,45 +118,66 @@ for d, grp in df_sm.groupby("district", sort=False):
     sm_parts.append(grp)
 df_sm = pd.concat(sm_parts, ignore_index=True)
 
-# ---------------------------------------------------------
-# 3. Consolidated Multi-Agency River Gauges (Causal QC + Datum-Shift Proof)
-# ---------------------------------------------------------
-print("3. Consolidating & cleaning CWC + Kerala SW river gauges (2018-2024)...", flush=True)
+# Save normalization parameters for UI consistency
+norm_meta = {
+    d: {
+        "rain_mean": float(rain_stats[d]["mean"]),
+        "rain_std": max(float(rain_stats[d]["std"]), 1e-4),
+        "sm_root_mean": float(sm_stats[d]["mean"]),
+        "sm_root_std": max(float(sm_stats[d]["std"]), 1e-4),
+        "sm_deep_mean": float(sm_deep_stats[d]["mean"]),
+        "sm_deep_std": max(float(sm_deep_stats[d]["std"]), 1e-4),
+    }
+    for d in DISTRICTS
+}
+with open(os.path.join(DATA, "phase2_norm_stats.json"), "w", encoding="utf-8") as f:
+    json.dump(norm_meta, f, indent=2)
 
-def load_rwl_csv(path, val_col, agency_tag):
-    df = pd.read_csv(path, usecols=["Station", "District", "State", "Data Acquisition Time", val_col], low_memory=False)
-    df = df[df["State"].astype(str).str.lower().str.contains("kerala", na=False)].copy()
-    df["dt"] = pd.to_datetime(df["Data Acquisition Time"], dayfirst=True, errors="coerce")
-    df["val"] = pd.to_numeric(df[val_col], errors="coerce")
-    df = df.dropna(subset=["dt", "val"])
-    df = df[(df["val"] >= -1.0) & (df["val"] <= 2000.0)]
-    df["date"] = df["dt"].dt.strftime("%Y-%m-%d")
-    df = df[(df["date"] >= "2018-01-01") & (df["date"] <= "2024-12-31")]
-    df["station_id"] = agency_tag + ":" + df["Station"].astype(str).str.strip().str.upper()
-    df["district"] = df["District"].map(norm_dist)
-    df = df[df["district"].isin(DISTRICTS)]
-    # Daily median is robust against isolated 1-hour manual typo spikes (like 9045.0 or 7222.19)
-    # Daily 90th percentile captures genuine multi-hour flood crests without single-hour typos
-    return df.groupby(["station_id", "district", "date"])["val"].agg(
-        rwl_p90=lambda x: float(np.percentile(x, 90)),
-        rwl_med="median",
-        n_obs="count",
-    ).reset_index()
+# 3. Continuous CWC River Gauges (Basin-031 + Basin-009 Cauvery) with Documented Datum Offsets
+print("3. Processing continuous CWC RWL & Discharge (2018-2024)...", flush=True)
+pd.DataFrame(CWC_DATUM_CORRECTIONS).to_csv(os.path.join(OUT_TBL, "station_datum_shifts.csv"), index=False)
 
-rwl_parts = [
-    load_rwl_csv(os.path.join(DATA, "rwl_manual_hr_cwc_031_1991_2020.csv"), "River Water Level Manual Hourly (meter)", "CWC"),
-    load_rwl_csv(os.path.join(DATA, "rwl_manual_hr_cwc_031_2021_2025.csv"), "River Water Level Manual Hourly (meter)", "CWC"),
-    load_rwl_csv(os.path.join(DATA, "rwl_manual_hr_cwc_009_kerala_2018_2025.csv"), "River Water Level Manual Hourly (meter)", "CWC"),
-    load_rwl_csv(os.path.join(DATA, "rwl_tel_hr_kerala_sw_015_2021_2025.csv"), "River Water Level Telemetry Hourly (meter)", "KSW"),
-    load_rwl_csv(os.path.join(DATA, "rwl_tel_hr_kerala_sw_031_2021_2025.csv"), "River Water Level Telemetry Hourly (meter)", "KSW"),
-    load_rwl_csv(os.path.join(BASE, "audit_downloads", "nwdp", "rwl_tel_hr_kerala_sw_999_2021_2025.csv"), "River Water Level Telemetry Hourly (meter)", "KSW"),
-]
-df_rwl_all = pd.concat(rwl_parts, ignore_index=True)
-df_rwl_all = df_rwl_all.groupby(["station_id", "district", "date"], as_index=False).agg(
-    rwl_p90=("rwl_p90", "max"), rwl_med=("rwl_med", "median")
+rwl_col = "River Water Level Manual Hourly (meter)"
+raw_rwl = pd.concat([
+    pd.read_csv(os.path.join(DATA, fname), usecols=["Station", "District", "State", "Data Acquisition Time", rwl_col], low_memory=False)
+    for fname in ["rwl_manual_hr_cwc_031_1991_2020.csv", "rwl_manual_hr_cwc_031_2021_2025.csv", "rwl_manual_hr_cwc_009_kerala_2018_2025.csv"]
+], ignore_index=True)
+
+raw_rwl = raw_rwl[raw_rwl["State"].astype(str).str.lower().str.contains("kerala", na=False)].copy()
+raw_rwl["dt"] = pd.to_datetime(raw_rwl["Data Acquisition Time"], dayfirst=True, errors="coerce")
+raw_rwl["val"] = pd.to_numeric(raw_rwl[rwl_col], errors="coerce")
+raw_rwl = raw_rwl.dropna(subset=["dt", "val"])
+raw_rwl["date"] = raw_rwl["dt"].dt.strftime("%Y-%m-%d")
+raw_rwl = raw_rwl[raw_rwl["date"].between("2018-01-01", "2024-12-31")].copy()
+raw_rwl["station_id"] = "CWC:" + raw_rwl["Station"].astype(str).str.strip().str.upper()
+raw_rwl["district"] = raw_rwl["District"].map(norm_dist)
+raw_rwl = raw_rwl[raw_rwl["district"].isin(DISTRICTS) & (~raw_rwl["station_id"].isin(EXCLUDED_RESERVOIR_STATIONS))].copy()
+
+# Apply documented datum alignments
+corr_map = {r["station"]: r for r in CWC_DATUM_CORRECTIONS}
+for sid, rule_info in corr_map.items():
+    m = raw_rwl["station_id"] == sid
+    if not m.any():
+        continue
+    rule = rule_info["rule"]
+    off = rule_info["offset_m"]
+    if rule.startswith("date >="):
+        cutoff = rule.split(">=")[1].strip()
+        raw_rwl.loc[m & (raw_rwl["date"] >= cutoff), "val"] += off
+    else:
+        thresh = float(rule.split("<")[1].strip())
+        raw_rwl.loc[m & (raw_rwl["val"] < thresh), "val"] += off
+
+# Reject ONLY blatant decimal/keying typo spikes (> median + 18m or < -5m) and use daily 90th-pct
+# so single-hour keying errors cannot corrupt a day while real >=3h flood crests stay intact.
+st_med = raw_rwl.groupby("station_id")["val"].transform("median")
+raw_rwl = raw_rwl[(raw_rwl["val"] >= -5.0) & (raw_rwl["val"] <= st_med + 18.0)].copy()
+
+df_rwl_daily = raw_rwl.groupby(["station_id", "district", "date"], as_index=False)["val"].agg(
+    rwl_max=lambda x: float(np.percentile(x, 90)), rwl_mean="mean"
 )
 
-# Load Datum-Invariant CWC Daily Discharge (m3/sec)
+# CWC Daily Discharge (m3/sec)
 df_q = pd.read_csv(
     os.path.join(DATA, "river_discharge_manual_daily_cwc_kl_2001_2025.csv"),
     usecols=["Station", "District", "Data Acquisition Time", "Manual Daily River Water Discharge (m3/sec)"],
@@ -144,116 +186,66 @@ df_q = pd.read_csv(
 df_q["dt"] = pd.to_datetime(df_q["Data Acquisition Time"], dayfirst=True, errors="coerce")
 df_q = df_q.dropna(subset=["dt"])
 df_q["date"] = df_q["dt"].dt.strftime("%Y-%m-%d")
-df_q = df_q[(df_q["date"] >= "2018-01-01") & (df_q["date"] <= "2024-12-31")]
+df_q = df_q[df_q["date"].between("2018-01-01", "2024-12-31")]
 df_q["station_id"] = "CWC:" + df_q["Station"].astype(str).str.strip().str.upper()
 df_q["district"] = df_q["District"].map(norm_dist)
-df_q["q_val"] = pd.to_numeric(df_q["Manual Daily River Water Discharge (m3/sec)"], errors="coerce")
-df_q = df_q[df_q["district"].isin(DISTRICTS) & (df_q["q_val"] >= 0)].groupby(["station_id", "district", "date"], as_index=False)["q_val"].agg(q_max="max")
+df_q["q_max"] = pd.to_numeric(df_q["Manual Daily River Water Discharge (m3/sec)"], errors="coerce")
+df_q = df_q[df_q["district"].isin(DISTRICTS) & (~df_q["station_id"].isin(EXCLUDED_RESERVOIR_STATIONS)) & (df_q["q_max"] >= 0)]
+df_q = df_q.groupby(["station_id", "district", "date"], as_index=False)["q_max"].max()
 
-df_st = pd.merge(df_rwl_all, df_q, on=["station_id", "district", "date"], how="outer")
+df_st = pd.merge(df_rwl_daily, df_q, on=["station_id", "district", "date"], how="outer")
 
-# Include stations active in training or calibration (up to 2022) with >= 90 days for stable normalization
-pre_test_st = df_st[df_st["date"] <= "2022-12-31"]
-valid_rwl_st = set(pre_test_st.groupby("station_id")["rwl_p90"].count().loc[lambda s: s >= 90].index)
-valid_q_st = set(df_st[df_st["date"] <= TRAIN_END].groupby("station_id")["q_max"].count().loc[lambda s: s >= 90].index)
+# Strict 2018-2021 training baseline for BOTH RWL and Q (>= 90 training days)
+tr_st = df_st[df_st["date"] <= TRAIN_END]
+valid_rwl_st = set(tr_st.groupby("station_id")["rwl_max"].count().loc[lambda s: s >= 90].index)
+valid_q_st = set(tr_st.groupby("station_id")["q_max"].count().loc[lambda s: s >= 90].index)
+print(f"  Valid continuous CWC stations (fit <=2021): RWL={len(valid_rwl_st)}, Q={len(valid_q_st)}", flush=True)
 
 st_norm_parts = []
 for sid, grp in df_st.groupby("station_id"):
     grp = grp.sort_values("date").copy()
     dt_s = pd.to_datetime(grp["date"])
+    d1_gap = dt_s.diff(1).dt.days
+    d3_gap = dt_s.diff(3).dt.days
 
-    # --- Causal Datum-Jump-Proof Stage Processing ---
-    if sid in valid_rwl_st and grp["rwl_p90"].notna().sum() >= 30:
-        r = grp["rwl_p90"].copy()
-        # Causal 14-day median shifted by 1 day; detect datum jumps (> 3.0m shift sustained over 5+ days)
-        # Simpler & 100% causal: track causal 60-day median excluding recent 3 days; if 7-day causal median jumps > 3m from prior baseline, treat as datum offset!
-        vals = r.values
-        dates_v = dt_s.values
-        anom = np.full(len(vals), np.nan)
-        rise1 = np.full(len(vals), np.nan)
-        rise3 = np.full(len(vals), np.nan)
-
-        # Build causal rolling baseline using only past valid points in the SAME datum regime (within +-3.5m of last stable med)
-        regime_buf = []
-        valid_hist = []
-        for i in range(len(vals)):
-            v = vals[i]
-            if np.isnan(v):
-                continue
-            # Check for single-day extreme glitch (> 10m jump that reverts next day or >25m instantaneous jump)
-            if len(regime_buf) >= 5:
-                med_cur = float(np.median(regime_buf[-30:]))
-                if abs(v - med_cur) > 3.5:
-                    # Check if recent 7 valid observations all shifted similarly -> confirmed causal regime shift!
-                    recent_shifted = [x for x in valid_hist[-6:] if abs(x - med_cur) > 3.5]
-                    if len(recent_shifted) >= 5 and np.std(recent_shifted + [v]) < 2.5:
-                        # Reset causal datum regime!
-                        regime_buf = recent_shifted + [v]
-                    else:
-                        valid_hist.append(v)
-                        continue  # Wait until sustained or reject transient spike
-                else:
-                    regime_buf.append(v)
-                anom[i] = v - float(np.median(regime_buf[-60:]))
-            else:
-                regime_buf.append(v)
-                anom[i] = 0.0
-            valid_hist.append(v)
-
-        # Scale anomaly using station IQR/std fit strictly pre-2023 (clipped to realistic [-3, +8] sigma)
-        grp["rwl_anom_m"] = anom
-        pre_mask = (grp["date"] <= "2022-12-31") & grp["rwl_anom_m"].notna()
-        sd_a = float(grp.loc[pre_mask, "rwl_anom_m"].std()) if pre_mask.sum() >= 30 else 0.5
-        sd_a = max(sd_a, 0.20)
-        grp["rwl_z"] = np.clip(grp["rwl_anom_m"] / sd_a, -3.0, 8.0)
-
-        # Causal 1d and 3d rise only within same regime (jump < 3.5m)
-        d1_gap = dt_s.diff(1).dt.days
-        d3_gap = dt_s.diff(3).dt.days
-        raw_d1 = grp["rwl_z"].diff(1)
-        raw_d3 = grp["rwl_z"].diff(3)
-        grp["rwl_rise_1d"] = np.where((d1_gap == 1) & (raw_d1.abs() <= 5.0), raw_d1, np.nan)
-        grp["rwl_rise_3d"] = np.where((d3_gap <= 4) & (raw_d3.abs() <= 6.0), raw_d3, np.nan)
+    if sid in valid_rwl_st:
+        tr_r = grp.loc[grp["date"] <= TRAIN_END, "rwl_max"].dropna()
+        mu_r, sd_r = float(tr_r.mean()), max(float(tr_r.std()), 0.15)
+        grp["rwl_z"] = (grp["rwl_max"] - mu_r) / sd_r
+        grp["rwl_rise_1d"] = np.where(d1_gap == 1, grp["rwl_z"].diff(1), np.nan)
+        grp["rwl_rise_3d"] = np.where(d3_gap <= 4, grp["rwl_z"].diff(3), np.nan)
     else:
-        grp["rwl_z"] = np.nan
-        grp["rwl_rise_1d"] = np.nan
-        grp["rwl_rise_3d"] = np.nan
+        grp["rwl_z"] = grp["rwl_rise_1d"] = grp["rwl_rise_3d"] = np.nan
 
-    # --- Datum-Invariant Discharge (Q) ---
     if sid in valid_q_st:
         tr_q = grp.loc[grp["date"] <= TRAIN_END, "q_max"].dropna()
         mu_q, sd_q = float(tr_q.mean()), max(float(tr_q.std()), 0.5)
-        grp["q_z"] = np.clip((grp["q_max"] - mu_q) / sd_q, -3.0, 12.0)
-        d1_gap = dt_s.diff(1).dt.days
-        d3_gap = dt_s.diff(3).dt.days
+        grp["q_z"] = (grp["q_max"] - mu_q) / sd_q
         grp["q_rise_1d"] = np.where(d1_gap == 1, grp["q_z"].diff(1), np.nan)
         grp["q_rise_3d"] = np.where(d3_gap <= 4, grp["q_z"].diff(3), np.nan)
     else:
-        grp["q_z"] = np.nan
-        grp["q_rise_1d"] = np.nan
-        grp["q_rise_3d"] = np.nan
+        grp["q_z"] = grp["q_rise_1d"] = grp["q_rise_3d"] = np.nan
 
     st_norm_parts.append(grp)
 
 df_st_norm = pd.concat(st_norm_parts, ignore_index=True)
+
+# Verify Pathanamthitta Aug 13-22, 2018 is intact!
+ptm_check = df_st_norm[(df_st_norm["district"] == "Pathanamthitta") & (df_st_norm["date"].between("2018-08-14", "2018-08-21"))]
+print("  Pathanamthitta Aug 14-21, 2018 peak Z-scores:")
+print(ptm_check.groupby("date")[["rwl_z", "q_z"]].max().round(2).to_string())
 
 ptm_up = {"CWC:MALAKKARA", "CWC:KALLOOPPARA", "CWC:THUMPAMON"}
 dist_rv_rows = []
 for dt, sub_dt in df_st_norm.groupby("date"):
     for d in DISTRICTS:
         sub_d = sub_dt[sub_dt["district"] == d]
-        if d == "Alappuzha":
-            sub_up = sub_dt[sub_dt["station_id"].isin(ptm_up)]
-            sub_use = pd.concat([sub_d, sub_up]).drop_duplicates("station_id") if len(sub_d) > 0 else sub_up
-        else:
-            sub_use = sub_d
+        sub_use = sub_dt[sub_dt["station_id"].isin(ptm_up)] if d == "Alappuzha" else sub_d
         n_rwl = int(sub_use["rwl_z"].notna().sum())
         n_q = int(sub_use["q_z"].notna().sum())
         dist_rv_rows.append({
-            "date": dt,
-            "district": d,
-            "active_rwl_gauges": n_rwl,
-            "active_q_gauges": n_q,
+            "date": dt, "district": d,
+            "active_rwl_gauges": n_rwl, "active_q_gauges": n_q,
             "river_rwl_z_max": float(sub_use["rwl_z"].max()) if n_rwl > 0 else np.nan,
             "river_rwl_z_mean": float(sub_use["rwl_z"].mean()) if n_rwl > 0 else np.nan,
             "river_q_z_max": float(sub_use["q_z"].max()) if n_q > 0 else np.nan,
@@ -263,15 +255,10 @@ for dt, sub_dt in df_st_norm.groupby("date"):
             "river_q_rise_1d": float(sub_use["q_rise_1d"].max()) if sub_use["q_rise_1d"].notna().any() else np.nan,
             "river_q_rise_3d": float(sub_use["q_rise_3d"].max()) if sub_use["q_rise_3d"].notna().any() else np.nan,
         })
-
 df_rv = pd.DataFrame(dist_rv_rows)
-print("  Cleaned RWL Z-score summary:")
-print(df_rv["river_rwl_z_max"].describe().round(3).to_string())
 
-# ---------------------------------------------------------
-# 4. KSEB 18 Major Dams (Aug 2020 - Dec 2024)
-# ---------------------------------------------------------
-print("\n4. Processing 18 KSEB dam storage & alert headroom...", flush=True)
+# 4. KSEB 18 Major Dams
+print("\n4. Processing 18 KSEB dam storage & headroom...", flush=True)
 DAM_TO_DISTRICTS = {
     "Idukki": ["Idukki", "Ernakulam"], "Idamalayar": ["Idukki", "Ernakulam"],
     "Erattayar": ["Idukki", "Ernakulam"], "Kallar": ["Idukki", "Ernakulam"],
@@ -286,34 +273,25 @@ DAM_TO_DISTRICTS = {
 }
 
 def to_num(v):
-    if v is None:
-        return np.nan
+    if v is None: return np.nan
     s = str(v).replace("%", "").strip()
-    if s in ("", "-"):
-        return np.nan
-    try:
-        return float(s)
-    except Exception:
-        return np.nan
+    if s in ("", "-"): return np.nan
+    try: return float(s)
+    except Exception: return np.nan
 
 dam_daily = []
 for p in sorted(glob.glob(os.path.join(DAMS_DIR, "kseb", "*.json"))):
     dkey = os.path.splitext(os.path.basename(p))[0]
-    if dkey not in DAM_TO_DISTRICTS:
-        continue
+    if dkey not in DAM_TO_DISTRICTS: continue
     obj = json.load(open(p, encoding="utf-8"))
     frl = to_num(obj.get("FRL"))
     blue, orange, red = to_num(obj.get("blueLevel")), to_num(obj.get("orangeLevel")), to_num(obj.get("redLevel"))
     for row in obj.get("data", []):
         dt_str = str(row.get("date", "")).strip()
-        if not re.match(r"^\d{2}\.\d{2}\.\d{4}$", dt_str):
-            continue
+        if not re.match(r"^\d{2}\.\d{2}\.\d{4}$", dt_str): continue
         iso = f"{dt_str[6:10]}-{dt_str[3:5]}-{dt_str[0:2]}"
-        if not ("2018-01-01" <= iso <= "2024-12-31"):
-            continue
-        wl = to_num(row.get("waterLevel"))
-        spct = to_num(row.get("storagePercentage"))
-        spill = to_num(row.get("spillwayRelease"))
+        if not ("2018-01-01" <= iso <= "2024-12-31"): continue
+        wl, spct, spill = to_num(row.get("waterLevel")), to_num(row.get("storagePercentage")), to_num(row.get("spillwayRelease"))
         headroom = (frl - wl) if (pd.notna(frl) and pd.notna(wl)) else np.nan
         tier = 0
         if pd.notna(wl):
@@ -322,9 +300,9 @@ for p in sorted(glob.glob(os.path.join(DAMS_DIR, "kseb", "*.json"))):
             elif pd.notna(blue) and wl >= blue: tier = 1
         for dist in DAM_TO_DISTRICTS[dkey]:
             dam_daily.append({
-                "date": iso, "district": dist,
-                "dam_storage_pct": spct, "dam_headroom_m": headroom,
-                "dam_alert_tier": tier, "dam_spillway": spill if pd.notna(spill) else 0.0,
+                "date": iso, "district": dist, "dam_storage_pct": spct,
+                "dam_headroom_m": headroom, "dam_alert_tier": tier,
+                "dam_spillway": spill if pd.notna(spill) else 0.0,
             })
 
 df_dam = pd.DataFrame(dam_daily).groupby(["date", "district"], as_index=False).agg(
@@ -335,9 +313,7 @@ df_dam = pd.DataFrame(dam_daily).groupby(["date", "district"], as_index=False).a
     dam_spillway_sum=("dam_spillway", "sum"),
 )
 
-# ---------------------------------------------------------
-# 5. Clean Reported Flood Events (IFI v3 non-landslide-only + KSDMA)
-# ---------------------------------------------------------
+# 5. Reported Flood Events (KSDMA 2018/19/21 + IFI v3 non-landslide-only)
 print("5. Building clean Reported Flood Events...", flush=True)
 df_gt_old = pd.read_csv(os.path.join(DATA, "ground_truth_labels_2018_2019_2021_FINAL_v1.csv"))
 df_gt_old["district"] = df_gt_old["district"].map(norm_dist)
@@ -349,10 +325,8 @@ kl_ifi = df_ifi[df_ifi["State"].astype(str).str.contains("Kerala", case=False, n
 def parse_ifi_date(s):
     s = str(s).strip().split()[0]
     for fmt in ("%d-%m-%Y", "%Y-%m-%d", "%m-%d-%Y"):
-        try:
-            return datetime.datetime.strptime(s, fmt).date()
-        except ValueError:
-            continue
+        try: return datetime.datetime.strptime(s, fmt).date()
+        except ValueError: continue
     return None
 
 ifi_event_set = set()
@@ -361,8 +335,7 @@ for _, r in kl_ifi.iterrows():
     if ("landslide" in cause or "landslip" in cause) and ("flood" not in cause):
         continue
     d1, d2 = parse_ifi_date(r.get("Start Date")), parse_ifi_date(r.get("End Date"))
-    if d1 is None:
-        continue
+    if d1 is None: continue
     if d2 is None or d2 < d1:
         s1 = str(r.get("Start Date")).strip().split()[0]
         try:
@@ -370,11 +343,9 @@ for _, r in kl_ifi.iterrows():
             d1, d2 = (alt, d2) if (d2 and alt <= d2) else (d1, d1)
         except Exception:
             d2 = d1
-    if d1.year < 2018 or d1.year > 2024 or (d2 - d1).days > 21:
-        continue
+    if d1.year < 2018 or d1.year > 2024 or (d2 - d1).days > 21: continue
     dist_str = str(r.get("Districts", ""))
-    if dist_str.lower() == "nan" or not dist_str.strip():
-        continue
+    if dist_str.lower() == "nan" or not dist_str.strip(): continue
     for raw_d in dist_str.split(","):
         nd = norm_dist(raw_d)
         if nd in DISTRICTS:
@@ -383,9 +354,7 @@ for _, r in kl_ifi.iterrows():
                 ifi_event_set.add((cur.strftime("%Y-%m-%d"), nd))
                 cur += datetime.timedelta(days=1)
 
-# ---------------------------------------------------------
-# 6. Merge Full Panel & Build Datum-Clean Targets
-# ---------------------------------------------------------
+# 6. Merge Full Panel
 df_topo = pd.read_csv(os.path.join(DATA, "kerala_districts_fixed_topographic_features.csv"))
 df_topo["district"] = df_topo["ADM2_NAME"].map(norm_dist)
 df_topo = df_topo[["district", "elevation", "slope", "hand", "twi"]]
@@ -402,20 +371,16 @@ master["active_rwl_gauges"] = master["active_rwl_gauges"].fillna(0).astype(int)
 master["active_q_gauges"] = master["active_q_gauges"].fillna(0).astype(int)
 master["has_river_sensor"] = ((master["active_rwl_gauges"] + master["active_q_gauges"]) > 0).astype(int)
 
-# Objective physical river flood surge:
-# Primarily datum-invariant Discharge (q_z >= 2.0) OR rainfall-confirmed causal RWL surge (rwl_z >= 2.5 & rain_7d >= 50)
-master["is_river_surge_today"] = (
-    (master["river_q_z_max"].fillna(-99) >= 2.0) |
-    ((master["river_rwl_z_max"].fillna(-99) >= 2.5) & (master["rain_7d_sum"] >= 50.0))
-).astype(int)
+q_hit = master["river_q_z_max"].fillna(-99) >= 2.0
+rwl_hit = (master["river_rwl_z_max"].fillna(-99) >= 2.5) & (master["rain_7d_sum"] >= 50.0)
+master["surge_source"] = np.where(q_hit & rwl_hit, "both", np.where(q_hit, "q_only", np.where(rwl_hit, "rwl_only", "none")))
+master["is_river_surge_today"] = (q_hit | rwl_hit).astype(int)
 
 ksdma_map = {(r["date"], r["district"]): int(r["ground_truth_risk"]) for _, r in ksdma_pos.iterrows()}
 master["ksdma_risk_today"] = [ksdma_map.get((dt, d), 0) for dt, d in zip(master["date"], master["district"])]
 master["ifi_flood_today"] = [1 if (dt, d) in ifi_event_set else 0 for dt, d in zip(master["date"], master["district"])]
 master["any_flood_or_surge_today"] = (
-    (master["is_river_surge_today"] == 1) |
-    (master["ksdma_risk_today"] >= 1) |
-    (master["ifi_flood_today"] == 1)
+    (master["is_river_surge_today"] == 1) | (master["ksdma_risk_today"] >= 1) | (master["ifi_flood_today"] == 1)
 ).astype(int)
 
 master = master.sort_values(["district", "date"]).reset_index(drop=True)
@@ -435,8 +400,10 @@ for col_src, pref in [("is_river_surge_today", "y_surge"), ("any_flood_or_surge_
 
 out_pq = os.path.join(DATA, "phase2_unified_2018_2024.parquet")
 master.to_parquet(out_pq, index=False)
-print(f"\nSaved cleaned unified Phase 2 dataset: {out_pq} shape={master.shape}", flush=True)
-print("\nYearly Summary (Positive counts):")
+print(f"\nSaved {out_pq} shape={master.shape}", flush=True)
+print("\nSurge label source breakdown in 2023-2024 Test:")
+print(master[master["year"].isin([2023, 2024])]["surge_source"].value_counts().to_string())
+print("\nYearly positives:")
 print(master.groupby("year")[["is_river_surge_today", "ksdma_risk_today", "ifi_flood_today", "y_surge_24h", "y_surge_72h", "y_hazard_72h"]].sum().astype(int).to_string())
-print("\nDistrict Surge Rates (%):")
-print((master.groupby("district")["is_river_surge_today"].mean() * 100).round(2).to_string())
+print("\nCleaned RWL Z-score summary:")
+print(master["river_rwl_z_max"].describe().round(3).to_string())

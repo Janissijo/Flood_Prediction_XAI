@@ -1,0 +1,15 @@
+station,rule,offset_m,note
+CWC:ADKASTHALA,val < 65.0,53.6,Align 2023-24 gauge height (~38.1m) to 2018-22 datum (~91.7m)
+CWC:ARKKANNUR,val < 50.0,58.6,Align 2022-24 gauge height (~23.8m) to 2018-21 datum (~82.4m)
+CWC:ARUVIPURAM,val < 45.0,86.2,Align 2021-24 gauge height (~5.0m) to 2018-20 datum (~91.2m)
+CWC:CHAKKALAKUTH,val < 7.0,10.0,Add RL_of_zeroGauge (+10.0m) where omitted
+CWC:KONDAZHY,val < 12.0,29.6,Align 2019 low-zero regime (~0.4m) to 2020-24 datum (~30.0m)
+CWC:KOTTAPURAM,val < 8.0,14.3,Align 2019 low-zero regime (~1.0m) to 2020-24 datum (~15.3m)
+CWC:KOTTATHARA,val < 100.0,288.0,Add RL_of_zeroGauge (+288.0m MSL) where omitted in 2018
+CWC:MANAKKAD,val < 15.0,32.0,Add RL_of_zeroGauge (+32.0m) where omitted in 2019
+CWC:MANIKAL,val < 30.0,75.0,Add RL_of_zeroGauge (+75.0m) where omitted in 2024
+CWC:PALAKADAVU,date >= 2022-06-01,4.1,Exact step change on 2022-06-01 (5.25m -> 1.08m)
+CWC:PALLIPPADY,val < 10.0,19.0,Align rare low-zero hours (<10m) to 20.3m datum
+CWC:POOKKAYAM,val < 15.0,29.0,Add RL_of_zeroGauge (+29.0m) where omitted
+CWC:THOTTATHINKADAVU,val < 13.0,16.7,Align local depth (~4.7m) to ~21.4m datum
+CWC:VELLAIKADAVU,val < 45.0,82.8,Align 2022-24 gauge height (~8.0m) to 2018-21 datum (~90.8m)
