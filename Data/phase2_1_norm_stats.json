@@ -1,0 +1,58 @@
+{
+  "Alappuzha": {
+    "rain_mean": 8.366735112936345,
+    "rain_std": 12.303854594998075
+  },
+  "Ernakulam": {
+    "rain_mean": 11.486721423682408,
+    "rain_std": 14.523901000453424
+  },
+  "Idukki": {
+    "rain_mean": 11.625735797399042,
+    "rain_std": 18.750363144136657
+  },
+  "Kannur": {
+    "rain_mean": 10.598151950718686,
+    "rain_std": 15.58247226173865
+  },
+  "Kasaragod": {
+    "rain_mean": 10.185968514715949,
+    "rain_std": 15.3812379561842
+  },
+  "Kollam": {
+    "rain_mean": 9.085215605749486,
+    "rain_std": 12.539408035258878
+  },
+  "Kottayam": {
+    "rain_mean": 10.618685831622177,
+    "rain_std": 13.25309630084419
+  },
+  "Kozhikode": {
+    "rain_mean": 17.661738535249828,
+    "rain_std": 25.016730171672606
+  },
+  "Malappuram": {
+    "rain_mean": 9.807734428473648,
+    "rain_std": 15.74084040246895
+  },
+  "Palakkad": {
+    "rain_mean": 10.082614647501712,
+    "rain_std": 14.672702228736949
+  },
+  "Pathanamthitta": {
+    "rain_mean": 11.449349760438055,
+    "rain_std": 14.855150204242221
+  },
+  "Thiruvananthapuram": {
+    "rain_mean": 7.314168377823409,
+    "rain_std": 9.412017846428713
+  },
+  "Thrissur": {
+    "rain_mean": 9.47898699520876,
+    "rain_std": 13.506050518821338
+  },
+  "Wayanad": {
+    "rain_mean": 6.005817932922656,
+    "rain_std": 11.196114802752687
+  }
+}

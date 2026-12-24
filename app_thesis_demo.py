@@ -1,14 +1,12 @@
 """
 app_thesis_demo.py
 ------------------
-Kerala DDMA Flood Decision-Support & Risk-Pattern Console (Phase 2 Extension: 2018–2024)
-Honest, calibrated decision-support for gauge-defined river flood surges (CWC Q/RWL)
-and recorded flood events (IFI v3.0 / KSDMA, 2018–2023).
-
-All thresholds, metrics, and model limitations are disclosed transparently:
-- Train: 2018–2021 | Calibration: 2022 | Out-of-Time Test: 2023–2024 (10,234 rows)
-- Separate extension from the main 2018–2021 LSTM+XGBoost feasibility study (not directly comparable to 0.047 baseline)
-- Does NOT predict landslides, urban drain blockages, or unlogged spillway gate openings
+Simple, Visual-First Kerala River Flood & DDMA Decision Console (Phase 2.1: 2018-2025)
+- Interactive 14-district Kerala map -> click or select any district for a Zoomed-In District View
+  with CWC river gauge & KSEB dam locations, clear readiness guidance, and visual SHAP explanation.
+- Unified River-Dropout XGBoost models trained on Open-Meteo rain + terrain + KSEB dams + CWC rivers,
+  calibrated separately on 2022 for River-Present and River-Missing operations, and verified ONCE on
+  sealed 2025 data.
 """
 
 import json
@@ -24,7 +22,7 @@ import streamlit as st
 import xgboost as xgb
 
 st.set_page_config(
-    page_title="Kerala River Flood & DDMA Decision Console",
+    page_title="Kerala Flood & DDMA Decision Console",
     page_icon=":material/flood:",
     layout="wide",
     initial_sidebar_state="collapsed",
@@ -35,58 +33,53 @@ DATA_DIR = os.path.join(BASE_DIR, "Data")
 MOD_DIR = os.path.join(BASE_DIR, "outputs", "models")
 TBL_DIR = os.path.join(BASE_DIR, "outputs", "tables")
 FIG_DIR = os.path.join(BASE_DIR, "outputs", "figures")
+LOG_DIR = os.path.join(BASE_DIR, "logs")
 
-FEATURES_FULL = [
-    "rain_1d", "rain_2d_sum", "rain_3d_sum", "rain_7d_sum", "rain_14d_sum", "rain_30d_sum",
-    "rain_burst_ratio", "rain_zscore", "elevation", "slope", "hand", "twi", "sin_doy", "cos_doy",
-    "sm_0_7", "sm_7_28", "sm_28_100", "sm_100_255",
-    "sm_root_zscore", "sm_deep_zscore", "sm_surface_rise_3d", "sm_root_rise_3d",
-    "water_balance_1d", "saturation_x_burst",
-    "dam_storage_pct_max", "dam_headroom_min_m", "dam_alert_tier_max", "dam_spillway_sum",
+FEAT_RIVERS = [
     "river_rwl_z_max", "river_rwl_z_mean", "river_q_z_max", "river_q_z_mean",
     "river_rwl_rise_1d", "river_rwl_rise_3d", "river_q_rise_1d", "river_q_rise_3d",
 ]
 
 PLAIN_LABELS = {
-    "rain_30d_sum": "30-day monsoon rain buildup",
-    "rain_14d_sum": "14-day recent rainfall",
+    "rain_30d_sum": "30-day rain buildup",
+    "rain_14d_sum": "14-day recent rain",
     "rain_7d_sum": "7-day cumulative rain",
-    "rain_3d_sum": "3-day short-burst rain",
-    "rain_2d_sum": "2-day heavy burst rain",
-    "rain_1d": "Same-day rainfall",
-    "rain_burst_ratio": "Flash-burst ratio (3d / 30d)",
-    "rain_zscore": "Daily rain anomaly (Z)",
-    "sm_0_7": "Topsoil moisture (0–7 cm)",
-    "sm_7_28": "Shallow soil moisture (7–28 cm)",
-    "sm_28_100": "Root-zone soil moisture (28–100 cm)",
-    "sm_100_255": "Deep soil moisture (100–255 cm)",
-    "sm_root_zscore": "Root-zone moisture anomaly (Z)",
-    "sm_deep_zscore": "Deep soil moisture anomaly (Z)",
-    "sm_surface_rise_3d": "3-day topsoil wetting change",
-    "sm_root_rise_3d": "3-day root-zone wetting change",
-    "water_balance_1d": "Daily water excess (Rain minus ET0)",
-    "saturation_x_burst": "Wet soil x 3-day burst interaction",
-    "river_rwl_z_max": "Peak CWC river water level (Z)",
-    "river_rwl_z_mean": "Mean CWC river water level (Z)",
-    "river_q_z_max": "Peak CWC river discharge (Z)",
-    "river_q_z_mean": "Mean CWC river discharge (Z)",
-    "river_rwl_rise_1d": "24h river level rise (delta Z)",
-    "river_rwl_rise_3d": "3-day river level rise (delta Z)",
-    "river_q_rise_1d": "24h discharge rise (delta Z)",
-    "river_q_rise_3d": "3-day discharge rise (delta Z)",
+    "rain_3d_sum": "3-day heavy burst rain",
+    "rain_2d_sum": "2-day rain burst",
+    "rain_1d": "Today rainfall",
+    "rain_burst_ratio": "Flash-burst ratio (3d/30d)",
+    "rain_zscore": "Daily rain anomaly",
+    "water_balance_1d": "Daily water excess (Rain - ET0)",
     "dam_storage_pct_max": "KSEB dam storage (% full)",
-    "dam_headroom_min_m": "KSEB dam headroom to FRL (m)",
+    "dam_headroom_min_m": "Dam headroom to FRL (m)",
+    "dam_rule_headroom_min_m": "Dam headroom to rule curve (m)",
     "dam_alert_tier_max": "KSEB dam alert stage",
-    "dam_spillway_sum": "Recorded KSEB spillway release",
-    "elevation": "District elevation (m)",
-    "slope": "District slope (deg)",
-    "hand": "HAND (m)",
-    "twi": "TWI",
-    "sin_doy": "Seasonality (sin DOY)",
-    "cos_doy": "Seasonality (cos DOY)",
+    "dam_spillway_sum": "KSEB spillway release",
+    "dam_inflow_max": "KSEB reservoir inflow",
+    "dam_outflow_sum": "KSEB total outflow",
+    "dam_net_inflow_max": "Net reservoir filling (in - out)",
+    "river_rwl_z_max": "Peak CWC river water level",
+    "river_rwl_z_mean": "Mean CWC river water level",
+    "river_q_z_max": "Peak CWC river flow (Q)",
+    "river_q_z_mean": "Mean CWC river flow (Q)",
+    "river_rwl_rise_1d": "24h river level rise",
+    "river_rwl_rise_3d": "3-day river level rise",
+    "river_q_rise_1d": "24h river flow rise",
+    "river_q_rise_3d": "3-day river flow rise",
+    "elevation": "District elevation",
+    "slope": "District slope",
+    "hand": "Height above drainage (HAND)",
+    "twi": "Topographic wetness (TWI)",
+    "sin_doy": "Monsoon season timing (sin)",
+    "cos_doy": "Monsoon season timing (cos)",
 }
 
-DAM_DISTRICTS = {"Idukki", "Ernakulam", "Pathanamthitta", "Alappuzha", "Thrissur", "Wayanad", "Kozhikode"}
+TIER_COLORS = {
+    "CRITICAL": "#C62828",
+    "ALERT": "#EF6C00",
+    "WATCH": "#F9A825",
+    "NORMAL": "#2E7D32",
+}
 
 DAM_NAME_TO_DIST = {
     "Idukki": ["Idukki", "Ernakulam"], "Idamalayar": ["Idukki", "Ernakulam"],
@@ -103,58 +96,74 @@ DAM_NAME_TO_DIST = {
 
 
 def risk_tier(prob: float) -> tuple[str, str, str]:
-    """Return (Tier Name, Ground-Verified Action Guidance, Hex Color)."""
     if prob >= 0.60:
-        return ("CRITICAL", "Verify conditions on the ground and follow official IMD/KSDMA warnings", "#C62828")
+        return ("CRITICAL", "High river-surge readiness: verify gauges & ground conditions, follow official IMD/KSDMA alerts.", "#C62828")
     if prob >= 0.35:
-        return ("ALERT", "Verify river/drain status on the ground, monitor dams, and track IMD/KSDMA bulletins", "#EF6C00")
+        return ("ALERT", "Alert status: inspect vulnerable reaches & reservoirs, monitor official IMD/KSDMA updates.", "#EF6C00")
     if prob >= 0.15:
-        return ("WATCH", "Inspect local drains/culverts and monitor rainfall & stream gauges", "#F9A825")
-    return ("NORMAL", "Routine monitoring alongside official IMD/KSDMA advisories", "#2E7D32")
+        return ("WATCH", "Watch status: check local drains/culverts and track incoming rainfall & dam levels.", "#F9A825")
+    return ("NORMAL", "Routine monitoring alongside official IMD/KSDMA bulletins.", "#2E7D32")
 
 
 def apply_platt(raw_p: np.ndarray, coef: float, intercept: float) -> np.ndarray:
     eps = 1e-6
     p = np.clip(raw_p, eps, 1 - eps)
     logit = np.log(p / (1 - p))
-    z = coef * logit + intercept
-    return 1.0 / (1.0 + np.exp(-z))
+    return 1.0 / (1.0 + np.exp(-(coef * logit + intercept)))
+
+
+def norm_dist(s: str) -> str:
+    s = str(s).strip().title()
+    alias = {
+        "Palghat": "Palakkad", "Trichur": "Thrissur", "Pattanamtitta": "Pathanamthitta",
+        "Kasargod": "Kasaragod", "Allepey": "Alappuzha", "Trivandrum": "Thiruvananthapuram",
+        "Quilon": "Kollam", "Calicut": "Kozhikode", "Cannanore": "Kannur", "Cochin": "Ernakulam",
+    }
+    return alias.get(s, s)
 
 
 @st.cache_resource
-def load_phase2_models(cache_ver: str):
-    models = {}
-    with open(os.path.join(MOD_DIR, "phase2_calibration.json"), encoding="utf-8") as f:
+def load_models(cache_ver: str):
+    with open(os.path.join(MOD_DIR, "phase2_1_calibration.json"), encoding="utf-8") as f:
         cal = json.load(f)
+    models = {}
     for key in ["y_surge_24h", "y_surge_72h", "y_hazard_72h"]:
         clf = xgb.XGBClassifier()
         clf.load_model(os.path.join(MOD_DIR, cal[key]["model_file"]))
-        models[key] = (clf, cal[key]["platt_coef"], cal[key]["platt_intercept"])
-    explainer = shap.TreeExplainer(models["y_hazard_72h"][0])
-    return models, explainer
+        models[key] = (clf, cal[key])
+    explainer = shap.TreeExplainer(models["y_surge_72h"][0])
+    features = cal["y_surge_72h"]["features"]
+    return models, explainer, features
 
 
 @st.cache_data(ttl=3600)
-def load_phase2_data(cache_ver: str):
-    df = pd.read_parquet(os.path.join(DATA_DIR, "phase2_scored_2018_2024.parquet"))
+def load_assets(cache_ver: str):
+    df = pd.read_parquet(os.path.join(DATA_DIR, "phase2_1_scored_2018_2025.parquet"))
     with open(os.path.join(DATA_DIR, "kerala_district_centroids.json"), encoding="utf-8") as f:
         centroids = json.load(f)
-    with open(os.path.join(DATA_DIR, "phase2_norm_stats.json"), encoding="utf-8") as f:
+    with open(os.path.join(DATA_DIR, "phase2_1_norm_stats.json"), encoding="utf-8") as f:
         norm_stats = json.load(f)
-    t_met = pd.read_csv(os.path.join(TBL_DIR, "phase2_model_metrics.csv"))
-    t_abl = pd.read_csv(os.path.join(TBL_DIR, "phase2_ablation_5way.csv"))
-    t_on = pd.read_csv(os.path.join(TBL_DIR, "phase2_onset_metrics.csv"))
-    t_pat = pd.read_csv(os.path.join(TBL_DIR, "phase2_district_patterns.csv"))
-    t_corr = pd.read_csv(os.path.join(TBL_DIR, "phase2_feature_correlations.csv"), index_col=0)
-    t_shap = pd.read_csv(os.path.join(TBL_DIR, "phase2_shap_importance.csv"))
+    with open(os.path.join(DATA_DIR, "kerala_districts_wgs84.geojson"), encoding="utf-8") as f:
+        geojson = json.load(f)
+    with open(os.path.join(DATA_DIR, "kerala_sensors_map.json"), encoding="utf-8") as f:
+        sensors_map = json.load(f)
+
+    df_topo = pd.read_csv(os.path.join(DATA_DIR, "kerala_districts_fixed_topographic_features.csv"))
+    df_topo["district"] = df_topo["ADM2_NAME"].map(norm_dist)
+    topo_map = df_topo.set_index("district")[["elevation", "slope", "hand", "twi"]].to_dict("index")
+
+    t_s25 = pd.read_csv(os.path.join(TBL_DIR, "phase2_1_sealed_2025.csv"))
+    t_on25 = pd.read_csv(os.path.join(TBL_DIR, "phase2_1_onset_2025.csv"))
+    t_v22 = pd.read_csv(os.path.join(TBL_DIR, "phase2_1_val_2022.csv"))
+    t_shap = pd.read_csv(os.path.join(TBL_DIR, "phase2_1_shap_importance.csv"))
+    t_corr = pd.read_csv(os.path.join(TBL_DIR, "phase2_1_feature_correlations.csv"), index_col=0)
+    t_pat = pd.read_csv(os.path.join(TBL_DIR, "phase2_1_district_patterns.csv"))
     t_shifts = pd.read_csv(os.path.join(TBL_DIR, "station_datum_shifts.csv"))
-    t_old_xgb = pd.read_csv(os.path.join(TBL_DIR, "stage2_xgboost_metrics.csv"))
-    return df, centroids, norm_stats, t_met, t_abl, t_on, t_pat, t_corr, t_shap, t_shifts, t_old_xgb
+    return df, centroids, norm_stats, geojson, sensors_map, topo_map, t_s25, t_on25, t_v22, t_shap, t_corr, t_pat, t_shifts
 
 
 @st.cache_data(ttl=900)
-def fetch_live_open_meteo_and_dams(centroids_json: str):
-    """Fetch live Open-Meteo past 30d + forecast weather/soil and live/cached KSEB dam status."""
+def fetch_live_feeds(centroids_json: str):
     centroids = json.loads(centroids_json)
     dists = sorted(centroids.keys())
     lats = ",".join(str(centroids[d]["lat"]) for d in dists)
@@ -163,20 +172,17 @@ def fetch_live_open_meteo_and_dams(centroids_json: str):
         f"https://api.open-meteo.com/v1/forecast?latitude={lats}&longitude={lons}"
         "&past_days=30&forecast_days=4"
         "&daily=precipitation_sum,et0_fao_evapotranspiration"
-        "&hourly=soil_moisture_3_to_9cm,soil_moisture_9_to_27cm,soil_moisture_27_to_81cm"
         "&timezone=Asia/Kolkata"
     )
-    res = None
-    om_err = None
+    om_res, om_err = None, None
     try:
         req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
         with urllib.request.urlopen(req, timeout=18) as r:
-            res = json.loads(r.read().decode("utf-8"))
+            om_res = json.loads(r.read().decode("utf-8"))
     except Exception as e:
         om_err = str(e)
 
-    dam_live = None
-    dam_source = "Live GitHub (amith-vp/Kerala-Dam-Water-Levels)"
+    dam_live, dam_src = None, "Live KSEB Feed"
     try:
         req_d = urllib.request.Request(
             "https://raw.githubusercontent.com/amith-vp/Kerala-Dam-Water-Levels/main/live.json",
@@ -189,470 +195,563 @@ def fetch_live_open_meteo_and_dams(centroids_json: str):
         if os.path.exists(p_cache):
             with open(p_cache, encoding="utf-8") as fd:
                 dam_live = json.load(fd)
-            dam_source = "Local cached snapshot"
-    return res, om_err, dam_live, dam_source, dists
+            dam_src = "Local cached KSEB snapshot (fallback)"
+    return om_res, om_err, dam_live, dam_src, dists
 
 
-def build_officer_guidance(row: pd.Series, shap_vals: np.ndarray, feats: list[str]) -> tuple[list[str], list[str], str]:
-    """Generate honest DDMA decision guidance with strict sensor-confidence and blind-spot rules."""
-    pairs = sorted(zip(feats, shap_vals), key=lambda x: x[1], reverse=True)
-    pos_drivers = [(f, v) for f, v in pairs if v > 0.03][:3]
-    reasons = [f"**{PLAIN_LABELS.get(f, f)}** (SHAP `+{v:.2f}`)" for f, v in pos_drivers]
-    if not reasons:
-        reasons = ["No strong river-surge escalation drivers detected."]
-
-    prob = float(row.get("prob_y_hazard_72h", 0.0))
-    tier, default_act, _ = risk_tier(prob)
-    actions = [f"**Readiness tier ({tier}):** {default_act}."]
-
-    n_rwl = int(row.get("active_rwl_gauges", 0))
-    n_q = int(row.get("active_q_gauges", 0))
-    if n_rwl >= 1 and n_q >= 1:
-        conf = f"High ({n_rwl} CWC RWL + {n_q} CWC Q gauges active)"
-    elif n_rwl >= 1 or n_q >= 1:
-        conf = f"Medium (Single metric only: {n_rwl} RWL, {n_q} Q)"
-        actions.append("**Sensor note:** Only one river metric is active today; verify downstream water level / flow locally.")
-    else:
-        conf = "Low — River Gauges Missing Today (weather/terrain/dam inputs only)"
-        actions.append("**Blind-spot notice:** Zero CWC river gauges active on this date; missing gauges count as non-surge in evaluation, so check streams manually.")
-
-    dist_name = str(row.get("district", ""))
-    if dist_name in DAM_DISTRICTS and pd.notna(row.get("dam_storage_pct_max", np.nan)):
-        st_pct = float(row["dam_storage_pct_max"])
-        hr_m = row.get("dam_headroom_min_m", np.nan)
-        hr_txt = f" (`{float(hr_m):.2f} m` to FRL)" if pd.notna(hr_m) else ""
-        actions.append(f"**KSEB reservoir context:** Tracked dams at `{st_pct:.1f}%` storage{hr_txt}; unlogged gate-opening timings require direct KSEB coordination.")
-    else:
-        actions.append("**Reservoir blind spot:** No live/historical spillway schedule available for all dams in this view — confirm with KSEB/Irrigation authorities.")
-
-    actions.append("**Drainage & landslide safeguard:** This model targets gauge-defined river surges / recorded floods; it cannot detect blocked urban drains, flash cloudbursts, or hillslope landslides.")
-    return reasons, actions, conf
+def build_district_bbox_feature(sel_feat: dict, pts_df: pd.DataFrame, pad: float = 0.14) -> dict:
+    coords = []
+    def collect(c):
+        if isinstance(c[0], (int, float)):
+            coords.append(c)
+        else:
+            for item in c:
+                collect(item)
+    collect(sel_feat["geometry"]["coordinates"])
+    lons = [p[0] for p in coords]
+    lats = [p[1] for p in coords]
+    if len(pts_df):
+        lons.extend(pts_df["lon"].tolist())
+        lats.extend(pts_df["lat"].tolist())
+    mnx, mxx = min(lons) - pad, max(lons) + pad
+    mny, mxy = min(lats) - pad, max(lats) + pad
+    return {
+        "type": "Feature",
+        "properties": {},
+        "geometry": {"type": "Polygon", "coordinates": [[[mnx, mny], [mxx, mny], [mxx, mxy], [mnx, mxy], [mnx, mny]]]},
+    }
 
 
-CACHE_VER = "phase2_v4_clean"
-models, explainer = load_phase2_models(CACHE_VER)
-df_all, centroids, norm_stats, t_met, t_abl, t_on, t_pat, t_corr, t_shap, t_shifts, t_old_xgb = load_phase2_data(CACHE_VER)
-EXP_FEATS = models["y_hazard_72h"][0].get_booster().feature_names or FEATURES_FULL
+def parse_num(v):
+    if v is None:
+        return np.nan
+    s = str(v).replace("%", "").strip()
+    if s in ("", "-", "NA", "null"):
+        return np.nan
+    try:
+        return float(s)
+    except Exception:
+        return np.nan
+
+
+def build_live_scored_frame(om_res, dam_live, dists, norm_stats, topo_map, models, feats):
+    now_ist = datetime.now(timezone(timedelta(hours=5, minutes=30)))
+    today_iso = now_ist.strftime("%Y-%m-%d")
+    doy = now_ist.timetuple().tm_yday
+
+    # Aggregate latest KSEB dam metrics per district cleanly
+    dam_rows = {d: [] for d in dists}
+    if dam_live and isinstance(dam_live.get("dams"), list):
+        for dm in dam_live["dams"]:
+            latest = dm.get("data", [{}])[0] if dm.get("data") else {}
+            dname = dm.get("name", "")
+            frl = parse_num(dm.get("FRL"))
+            rule_lvl = parse_num(dm.get("ruleLevel"))
+            blue, orange, red = parse_num(dm.get("blueLevel")), parse_num(dm.get("orangeLevel")), parse_num(dm.get("redLevel"))
+            wl = parse_num(latest.get("waterLevel"))
+            if pd.notna(wl) and dname == "Anathode" and wl > 2000.0:
+                wl /= 100.0
+            if pd.notna(wl) and pd.notna(frl) and (wl <= 10.0 or wl > frl + 25.0 or wl < frl - 95.0):
+                wl = np.nan
+            spct = parse_num(latest.get("storagePercentage"))
+            if pd.notna(spct) and (spct < 0.0 or spct > 110.0):
+                spct = np.nan
+            inflow = parse_num(latest.get("inflow"))
+            outflow = parse_num(latest.get("totalOutflow"))
+            spill = parse_num(latest.get("spillwayRelease"))
+            tier = 0
+            if pd.notna(wl):
+                if pd.notna(red) and wl >= red: tier = 3
+                elif pd.notna(orange) and wl >= orange: tier = 2
+                elif pd.notna(blue) and wl >= blue: tier = 1
+            for td in DAM_NAME_TO_DIST.get(dname, []):
+                dam_rows[td].append({
+                    "spct": spct,
+                    "hr": (frl - wl) if (pd.notna(frl) and pd.notna(wl)) else np.nan,
+                    "rule_hr": (rule_lvl - wl) if (pd.notna(rule_lvl) and pd.notna(wl)) else np.nan,
+                    "tier": tier,
+                    "spill": spill if pd.notna(spill) else 0.0,
+                    "inflow": inflow,
+                    "outflow": outflow,
+                    "net": (inflow - outflow) if (pd.notna(inflow) and pd.notna(outflow)) else np.nan,
+                })
+
+    records = []
+    fc_series = {}
+    for idx, dname in enumerate(dists):
+        dl = om_res[idx]["daily"]
+        times = dl["time"]
+        t_idx = times.index(today_iso) if today_iso in times else max(0, len(times) - 4)
+        rains = [float(x or 0.0) for x in dl["precipitation_sum"]]
+        et0s = [float(x if x is not None else 3.5) for x in dl["et0_fao_evapotranspiration"]]
+        r1 = rains[t_idx]
+        r2 = sum(rains[max(0, t_idx - 1):t_idx + 1])
+        r3 = sum(rains[max(0, t_idx - 2):t_idx + 1])
+        r7 = sum(rains[max(0, t_idx - 6):t_idx + 1])
+        r14 = sum(rains[max(0, t_idx - 13):t_idx + 1])
+        r30 = sum(rains[max(0, t_idx - 29):t_idx + 1])
+        f3 = sum(rains[t_idx + 1:t_idx + 4])
+        ns = norm_stats[dname]
+        tp = topo_map[dname]
+
+        d_list = dam_rows[dname]
+        has_d = len(d_list) > 0
+        sp_vals = [x["spct"] for x in d_list if pd.notna(x["spct"])]
+        hr_vals = [x["hr"] for x in d_list if pd.notna(x["hr"])]
+        rh_vals = [x["rule_hr"] for x in d_list if pd.notna(x["rule_hr"])]
+        in_vals = [x["inflow"] for x in d_list if pd.notna(x["inflow"])]
+        out_vals = [x["outflow"] for x in d_list if pd.notna(x["outflow"])]
+        net_vals = [x["net"] for x in d_list if pd.notna(x["net"])]
+
+        rec = {
+            "date": times[t_idx],
+            "district": dname,
+            "rain_1d": r1, "rain_2d_sum": r2, "rain_3d_sum": r3,
+            "rain_7d_sum": r7, "rain_14d_sum": r14, "rain_30d_sum": r30,
+            "rain_burst_ratio": r3 / (r30 + 1.0),
+            "rain_zscore": (r1 - ns["rain_mean"]) / ns["rain_std"],
+            "water_balance_1d": r1 - et0s[t_idx],
+            "forecast_rain_72h": f3,
+            "elevation": tp["elevation"], "slope": tp["slope"], "hand": tp["hand"], "twi": tp["twi"],
+            "sin_doy": np.sin(2 * np.pi * doy / 365.25),
+            "cos_doy": np.cos(2 * np.pi * doy / 365.25),
+            "dam_storage_pct_max": max(sp_vals) if sp_vals else np.nan,
+            "dam_headroom_min_m": min(hr_vals) if hr_vals else np.nan,
+            "dam_rule_headroom_min_m": min(rh_vals) if rh_vals else np.nan,
+            "dam_alert_tier_max": max(x["tier"] for x in d_list) if has_d else np.nan,
+            "dam_spillway_sum": sum(x["spill"] for x in d_list) if has_d else np.nan,
+            "dam_inflow_max": max(in_vals) if in_vals else np.nan,
+            "dam_outflow_sum": sum(out_vals) if out_vals else np.nan,
+            "dam_net_inflow_max": max(net_vals) if net_vals else np.nan,
+            "active_rwl_gauges": 0,
+            "active_q_gauges": 0,
+            "has_river_sensor": 0,
+        }
+        for rc in FEAT_RIVERS:
+            rec[rc] = np.nan
+        records.append(rec)
+
+        w_start = max(0, t_idx - 10)
+        w_end = min(len(times), t_idx + 4)
+        fc_series[dname] = pd.DataFrame({
+            "date": times[w_start:w_end],
+            "rain_mm": rains[w_start:w_end],
+            "period": ["Forecast (next 72h)" if i > t_idx else "Observed" for i in range(w_start, w_end)],
+        })
+
+    df_live = pd.DataFrame(records)
+    X_live = df_live[feats].astype(float)
+    for key in ["y_surge_24h", "y_surge_72h"]:
+        clf, cal_info = models[key]
+        raw_p = clf.predict_proba(X_live)[:, 1]
+        pm = cal_info["platt_missing"]
+        df_live[f"prob_{key}"] = apply_platt(raw_p, pm["coef"], pm["intercept"])
+
+    # Safe local prediction audit log
+    try:
+        os.makedirs(LOG_DIR, exist_ok=True)
+        log_path = os.path.join(LOG_DIR, "live_predictions_log.csv")
+        snap = df_live[["date", "district", "prob_y_surge_24h", "prob_y_surge_72h", "rain_3d_sum", "forecast_rain_72h", "dam_storage_pct_max"]].copy()
+        snap["logged_at_ist"] = now_ist.strftime("%Y-%m-%d %H:%M")
+        snap["mode"] = "river_missing"
+        if os.path.exists(log_path):
+            old_log = pd.read_csv(log_path)
+            merged = pd.concat([old_log, snap], ignore_index=True).drop_duplicates(["date", "district"], keep="last")
+            merged.to_csv(log_path, index=False)
+        else:
+            snap.to_csv(log_path, index=False)
+    except Exception:
+        pass
+
+    return df_live, fc_series
+
+
+def render_shap_chart(sv: np.ndarray, feats: list[str], title_txt: str):
+    df_sh = pd.DataFrame({
+        "Factor": [PLAIN_LABELS.get(f, f) for f in feats],
+        "SHAP impact": sv,
+    })
+    df_sh = df_sh.assign(abs_v=df_sh["SHAP impact"].abs()).sort_values("abs_v", ascending=False).head(8)
+    df_sh["Effect"] = np.where(df_sh["SHAP impact"] >= 0, "Raises surge risk (+)", "Lowers surge risk (-)")
+    chart = alt.Chart(df_sh).mark_bar(cornerRadiusEnd=3).encode(
+        y=alt.Y("Factor:N", sort=alt.EncodingSortField("abs_v", order="descending"), title=""),
+        x=alt.X("SHAP impact:Q", title="SHAP push on surge log-odds (+ risk up, - risk down)"),
+        color=alt.Color(
+            "Effect:N",
+            scale=alt.Scale(domain=["Raises surge risk (+)", "Lowers surge risk (-)"], range=["#C62828", "#1565C0"]),
+            legend=alt.Legend(orient="top", title=""),
+        ),
+        tooltip=["Factor", alt.Tooltip("SHAP impact:Q", format="+.3f")],
+    ).properties(height=280, title=title_txt)
+    st.altair_chart(chart, width="stretch")
+
+
+# =====================================================================
+# LOAD MODELS & DATA
+# =====================================================================
+CACHE_VER = "phase2_1_visual_v1"
+models, explainer, FEATURES_FULL = load_models(CACHE_VER)
+df_all, centroids, norm_stats, kerala_gj, sensors_map, topo_map, t_s25, t_on25, t_v22, t_shap, t_corr, t_pat, t_shifts = load_assets(CACHE_VER)
 
 st.title("Kerala River Flood & DDMA Decision Console", anchor=False)
-st.caption(
-    "Phase 2 extension (2018–2024): Calibrated probabilities of a gauge-defined CWC river surge (>= +2.0 sigma Q or "
-    "rain-confirmed >= +2.5 sigma RWL) or recorded flood event (IFI v3.0 / KSDMA). Not directly comparable to the separate 2018–2021 KSDMA feasibility baseline."
-)
+st.caption("Simple map-first early-warning tool for gauge-defined river surges (`CWC Q >= +2.0 sigma` or rain-confirmed `RWL >= +2.5 sigma`).")
 st.warning(
-    "**Operational scope & blind-spot notice:** Decision-support only — verify on the ground and follow official IMD/KSDMA alerts. "
-    "This model does **not** forecast hillslope landslides, urban drain blockages, or unlogged spillway gate releases. "
-    "Evaluation uses same-day observed CHIRPS, ERA5-Land, and CWC data (subject to latency in real-time operations)."
+    "**Operational scope:** Decision-support only — verify on the ground and follow official IMD/KSDMA alerts. "
+    "Cannot forecast hillslope landslides, urban drain blockages, or unlogged dam spillway gate releases."
 )
 
-tab1, tab2, tab3, tab4 = st.tabs([
-    ":material/flood: Daily decision console",
-    ":material/tune: Illustrative sensitivity simulator",
-    ":material/analytics: Patterns & correlations",
-    ":material/fact_check: Trustworthiness & audit",
+tab_map, tab_patterns, tab_audit = st.tabs([
+    ":material/map: Map & District Focus",
+    ":material/insights: Visual Patterns & SHAP",
+    ":material/verified: Audit & Sealed 2025 Test",
 ])
 
 # =====================================================================
-# TAB 1: DAILY DDMA DECISION CONSOLE
+# TAB 1: MAP-FIRST DDMA CONSOLE + ZOOMED DISTRICT FOCUS + SHAP
 # =====================================================================
-with tab1:
+with tab_map:
     mode = st.segmented_control(
         "Console mode",
-        ["Historical & case-study dates (2018–2024)", "Weather + dam screening (Open-Meteo & KSEB)"],
-        default="Historical & case-study dates (2018–2024)",
+        ["Historical & Sealed 2025 Replay (2018–2025)", "Live Operations (Open-Meteo + KSEB)"],
+        default="Historical & Sealed 2025 Replay (2018–2025)",
         key="console_mode",
     )
 
-    if mode == "Historical & case-study dates (2018–2024)":
-        presets = {
-            "2024-07-29 (Unseen 2024 Test — North Kerala Monsoon River Surge)": "2024-07-29",
-            "2024-07-16 (Unseen 2024 Test — July Monsoon Peak)": "2024-07-16",
-            "2023-07-04 (Unseen 2023 Test — July River/IFI Events)": "2023-07-04",
-            "2022-08-02 (Calib Year — Aug 2022 Floods)": "2022-08-02",
-            "2021-10-16 (Train Year — Oct 2021 Event)": "2021-10-16",
-            "2019-08-08 (Train Year — Aug 2019 Floods)": "2019-08-08",
-            "2018-08-15 (Train Year — Aug 2018 Mega-Flood Peak)": "2018-08-15",
-        }
-        c_top1, c_top2 = st.columns([1.4, 1.0])
-        with c_top1:
-            preset_choice = st.selectbox("Quick-jump to documented flood/surge date", list(presets.keys()))
-        with c_top2:
-            avail_dates = sorted(df_all["date"].unique())
-            preset_dt = presets[preset_choice]
-            sel_date = st.select_slider(
-                "Or inspect any date (2018–2024)",
-                options=avail_dates,
-                value=preset_dt if preset_dt in avail_dates else avail_dates[-1],
-            )
+    is_live = mode == "Live Operations (Open-Meteo + KSEB)"
+    day_df = None
+    sel_date = None
+    fc_series = None
 
+    if not is_live:
+        presets = {
+            "2025-06-27 (Sealed 2025 Test — June Monsoon Peak, 11 Districts)": "2025-06-27",
+            "2025-07-27 (Sealed 2025 Test — July River Surge Peak, 11 Districts)": "2025-07-27",
+            "2025-06-16 (Sealed 2025 Test — Early Monsoon Onset)": "2025-06-16",
+            "2024-07-29 (Prior Audit Ref — North Kerala Surge)": "2024-07-29",
+            "2022-08-02 (Validation Year — Aug 2022 Floods)": "2022-08-02",
+            "2019-08-08 (Train Year — Aug 2019 Floods)": "2019-08-08",
+            "2018-08-15 (Train Year — Aug 2018 Mega-Flood)": "2018-08-15",
+        }
+        c_p1, c_p2 = st.columns([1.3, 1.0])
+        with c_p1:
+            preset_choice = st.selectbox("Quick event jump", list(presets.keys()))
+        with c_p2:
+            avail_dates = sorted(df_all["date"].unique())
+            p_dt = presets[preset_choice]
+            sel_date = st.select_slider(
+                "Inspect date (2018–2025)",
+                options=avail_dates,
+                value=p_dt if p_dt in avail_dates else avail_dates[-1],
+            )
         day_df = df_all[df_all["date"] == sel_date].copy()
-        part_label = str(day_df["eval_partition"].iloc[0])
-        day_df["Tier"] = [risk_tier(p)[0] for p in day_df["prob_y_hazard_72h"]]
-        day_df["Color"] = [risk_tier(p)[2] for p in day_df["prob_y_hazard_72h"]]
+        status_label = str(day_df["eval_partition"].iloc[0])
+        sensor_banner = "River gauges & Open-Meteo historical rain"
+    else:
+        st.info(
+            "**Live River-Missing Calibration Active:** CWC live river gauges are unavailable online, so predictions use the **River-Dropout model** "
+            "with **2022 River-Missing calibration** (`Sealed 2025 AP = 0.387`, `ROC-AUC = 0.876` at 72h). Open-Meteo 1:1 precipitation & KSEB dams drive this score."
+        )
+        c_btn1, c_btn2 = st.columns([1.0, 2.0])
+        with c_btn1:
+            refresh_live = st.button("Load / Refresh Live Feeds", type="primary", icon=":material/refresh:")
+        with st.spinner("Loading live Open-Meteo weather & KSEB dams..."):
+            om_res, om_err, dam_live, dam_src, dists = fetch_live_feeds(json.dumps(centroids))
+            if om_res is not None:
+                day_df, fc_series = build_live_scored_frame(om_res, dam_live, dists, norm_stats, topo_map, models, FEATURES_FULL)
+                dam_upd = dam_live.get("lastUpdate", "Unknown") if isinstance(dam_live, dict) else "Unavailable"
+                status_label = f"Live ({day_df['date'].iloc[0]})"
+                sensor_banner = f"Open-Meteo OK | KSEB Dams: {dam_src} ({dam_upd}) | CWC Rivers: Offline (Dropout Calibrated)"
+            else:
+                st.error(f"Open-Meteo live feed could not be reached ({om_err}). Switch back to Historical/2025 Replay or retry.")
+
+    if day_df is not None:
+        day_df["Tier"] = [risk_tier(p)[0] for p in day_df["prob_y_surge_72h"]]
+        day_df["prob_72h_pct"] = (day_df["prob_y_surge_72h"] * 100).round(1)
+        day_df["prob_24h_pct"] = (day_df["prob_y_surge_24h"] * 100).round(1)
         day_df["lat"] = day_df["district"].map(lambda d: centroids[d]["lat"])
         day_df["lon"] = day_df["district"].map(lambda d: centroids[d]["lon"])
-        day_df["map_size"] = (day_df["prob_y_hazard_72h"] * 18000 + 3500).round(0)
-        day_df = day_df.sort_values("prob_y_hazard_72h", ascending=False).reset_index(drop=True)
+        day_df = day_df.sort_values("prob_y_surge_72h", ascending=False).reset_index(drop=True)
 
-        n_crit = int((day_df["prob_y_hazard_72h"] >= 0.60).sum())
-        n_alert = int(((day_df["prob_y_hazard_72h"] >= 0.35) & (day_df["prob_y_hazard_72h"] < 0.60)).sum())
-        n_watch = int(((day_df["prob_y_hazard_72h"] >= 0.15) & (day_df["prob_y_hazard_72h"] < 0.35)).sum())
+        n_crit = int((day_df["Tier"] == "CRITICAL").sum())
+        n_alert = int((day_df["Tier"] == "ALERT").sum())
+        n_watch = int((day_df["Tier"] == "WATCH").sum())
         top_dist = str(day_df.iloc[0]["district"])
 
         with st.container(horizontal=True):
-            st.metric("Selected date", sel_date)
-            st.metric("Evaluation partition", part_label)
+            st.metric("Feed / Partition", status_label)
             st.metric("Critical (>=60%)", f"{n_crit} / 14")
             st.metric("Alert (35–59%)", f"{n_alert} / 14")
             st.metric("Watch (15–34%)", f"{n_watch} / 14")
-            st.metric("Highest 72h surge/hazard prob", top_dist, f"{day_df.iloc[0]['prob_y_hazard_72h']*100:.1f}%")
+            st.metric("Highest 72h Risk", top_dist, f"{day_df.iloc[0]['prob_72h_pct']:.1f}%")
+        st.caption(f"Data health: {sensor_banner}")
 
-        left_state, right_state = st.columns([1.45, 1.0])
-        with left_state:
-            st.subheader("All 14 districts ranked by 72h river-surge / flood probability", anchor=False)
-            tbl = pd.DataFrame({
-                "District": day_df["district"],
-                "Tier": day_df["Tier"],
-                "72h Hazard %": (day_df["prob_y_hazard_72h"] * 100).round(1),
-                "24h Surge %": (day_df["prob_y_surge_24h"] * 100).round(1),
-                "3d Rain (mm)": day_df["rain_3d_sum"].round(1),
-                "30d Rain (mm)": day_df["rain_30d_sum"].round(0),
-                "Root Soil (m³/m³)": day_df["sm_28_100"].round(3),
-                "CWC RWL (Z)": day_df["river_rwl_z_max"].round(2),
-                "CWC Q (Z)": day_df["river_q_z_max"].round(2),
-                "Dam %": day_df["dam_storage_pct_max"].round(1),
-                "RWL / Q Gauges": day_df["active_rwl_gauges"].astype(str) + " / " + day_df["active_q_gauges"].astype(str),
-            })
-            st.dataframe(tbl, hide_index=True, width="stretch")
+        # Sync selection between dropdown and clickable Kerala district polygon map
+        if "selected_dist" not in st.session_state or st.session_state["selected_dist"] not in day_df["district"].values:
+            st.session_state["selected_dist"] = top_dist
 
-        with right_state:
-            st.subheader("District risk map", anchor=False)
-            st.map(day_df, latitude="lat", longitude="lon", color="Color", size="map_size", zoom=6)
-            st.caption("Red = Critical (>=60%) | Orange = Alert (35–59%) | Yellow = Watch (15–34%) | Green = Normal")
+        map_col_left, map_col_right = st.columns([1.0, 1.15])
+
+        with map_col_left:
+            st.subheader("1. Kerala 14-District Risk Map", anchor=False)
+            st.caption("Click any district on the map to zoom in and open its decision brief & SHAP explanation.")
+            pick_param = alt.selection_point(name="pick_dist", fields=["district"], on="click")
+            gj_feats = kerala_gj["features"]
+            state_map = (
+                alt.Chart(day_df)
+                .mark_geoshape(stroke="#FFFFFF", strokeWidth=1.2)
+                .transform_lookup(
+                    lookup="district",
+                    from_=alt.LookupData(
+                        alt.Data(values=gj_feats),
+                        key="properties.district",
+                        fields=["type", "properties", "geometry"],
+                    ),
+                )
+                .encode(
+                    color=alt.Color(
+                        "Tier:N",
+                        scale=alt.Scale(
+                            domain=["CRITICAL", "ALERT", "WATCH", "NORMAL"],
+                            range=["#C62828", "#EF6C00", "#F9A825", "#2E7D32"],
+                        ),
+                        legend=alt.Legend(orient="bottom", title="72h Surge Readiness Tier"),
+                    ),
+                    opacity=alt.condition(alt.datum.district == st.session_state["selected_dist"], alt.value(1.0), alt.value(0.82)),
+                    tooltip=[
+                        alt.Tooltip("district:N", title="District"),
+                        alt.Tooltip("Tier:N", title="Tier"),
+                        alt.Tooltip("prob_72h_pct:Q", title="72h Surge Prob %"),
+                        alt.Tooltip("prob_24h_pct:Q", title="24h Surge Prob %"),
+                        alt.Tooltip("rain_3d_sum:Q", title="3d Rain (mm)", format=".1f"),
+                    ],
+                )
+                .add_params(pick_param)
+                .project(type="mercator")
+                .properties(height=470)
+            )
+            labels_layer = (
+                alt.Chart(day_df)
+                .mark_text(fontSize=9, fontWeight="bold", color="#111111", dy=0)
+                .encode(longitude="lon:Q", latitude="lat:Q", text="district:N")
+                .project(type="mercator")
+            )
+            ev = st.altair_chart(state_map + labels_layer, width="stretch", on_select="rerun", key="kerala_state_map")
+            picked = ev.get("selection", {}).get("pick_dist", []) if isinstance(ev, dict) else []
+            if picked and isinstance(picked, list) and "district" in picked[0]:
+                clicked_d = picked[0]["district"]
+                if st.session_state.get("_last_map_click") != clicked_d:
+                    st.session_state["_last_map_click"] = clicked_d
+                    st.session_state["selected_dist"] = clicked_d
+                    st.rerun()
+
+        with map_col_right:
+            st.subheader("2. Zoomed District Focus & Decision", anchor=False)
+            dist_opts = day_df["district"].tolist()
+            sel_dist = st.selectbox(
+                "Focused district",
+                dist_opts,
+                index=dist_opts.index(st.session_state["selected_dist"]),
+                key="dist_dropdown",
+            )
+            if sel_dist != st.session_state["selected_dist"]:
+                st.session_state["selected_dist"] = sel_dist
+
+            row_d = day_df[day_df["district"] == sel_dist].iloc[0]
+            tier_d, action_d, color_d = risk_tier(float(row_d["prob_y_surge_72h"]))
+
+            # Build zoomed district map + sensors overlay
+            sel_feat = [f for f in kerala_gj["features"] if f["properties"]["district"] == sel_dist][0]
+            pts_list = []
+            for st_pt in sensors_map["stations"]:
+                if sel_dist in st_pt["districts"]:
+                    pts_list.append({"name": st_pt["name"], "kind": "CWC River Gauge", "lat": st_pt["lat"], "lon": st_pt["lon"]})
+            for dm_pt in sensors_map["dams"]:
+                if sel_dist in dm_pt["districts"]:
+                    pts_list.append({"name": dm_pt["name"], "kind": "KSEB Dam", "lat": dm_pt["lat"], "lon": dm_pt["lon"]})
+            pts_df = pd.DataFrame(pts_list) if pts_list else pd.DataFrame(columns=["name", "kind", "lat", "lon"])
+            bbox_fc = build_district_bbox_feature(sel_feat, pts_df, pad=0.14)
+
+            zoom_bg = alt.Chart(alt.Data(values=kerala_gj["features"])).mark_geoshape(fill="#ECEFF1", stroke="#B0BEC5", strokeWidth=0.8)
+            zoom_fg = alt.Chart(alt.Data(values=[sel_feat])).mark_geoshape(fill=color_d, opacity=0.45, stroke="#111111", strokeWidth=2.4)
+            layers = [zoom_bg, zoom_fg]
+            if len(pts_df):
+                pins = alt.Chart(pts_df).mark_point(filled=True, size=140, stroke="#FFFFFF", strokeWidth=1.2).encode(
+                    longitude="lon:Q",
+                    latitude="lat:Q",
+                    shape=alt.Shape("kind:N", scale=alt.Scale(domain=["CWC River Gauge", "KSEB Dam"], range=["circle", "diamond"]), legend=alt.Legend(orient="bottom", title="Monitored Infrastructure")),
+                    color=alt.Color("kind:N", scale=alt.Scale(domain=["CWC River Gauge", "KSEB Dam"], range=["#0D47A1", "#6A1B9A"]), legend=None),
+                    tooltip=["name:N", "kind:N"],
+                )
+                pin_txt = alt.Chart(pts_df).mark_text(fontSize=9, fontWeight="bold", dy=-10, color="#111111").encode(
+                    longitude="lon:Q", latitude="lat:Q", text="name:N"
+                )
+                layers.extend([pins, pin_txt])
+            zoom_map = alt.layer(*layers).project(type="mercator", fit=bbox_fc).properties(height=275, title=f"Zoomed View: {sel_dist} ({len(pts_df)} sensors/dams mapped)")
+            st.altair_chart(zoom_map, width="stretch")
+
+            with st.container(border=True):
+                st.markdown(f"### {sel_dist} — **{tier_d}**")
+                c_g1, c_g2, c_g3 = st.columns(3)
+                c_g1.metric("24h Surge Risk", f"{row_d['prob_24h_pct']:.1f}%")
+                c_g2.metric("72h Surge Risk", f"{row_d['prob_72h_pct']:.1f}%")
+                if pd.notna(row_d.get("dam_storage_pct_max", np.nan)):
+                    c_g3.metric("KSEB Dam Storage", f"{float(row_d['dam_storage_pct_max']):.1f}%")
+                else:
+                    c_g3.metric("3-Day Rain", f"{float(row_d['rain_3d_sum']):.1f} mm")
+                st.progress(float(np.clip(row_d["prob_y_surge_72h"], 0.0, 1.0)), text=f"72h River-Surge Risk Meter: {row_d['prob_72h_pct']:.1f}%")
+                st.markdown(f"**Action guidance:** {action_d}")
+                n_rwl, n_q = int(row_d.get("active_rwl_gauges", 0)), int(row_d.get("active_q_gauges", 0))
+                if n_rwl >= 1 and n_q >= 1:
+                    st.caption(f"Sensor status: {n_rwl} CWC water-level + {n_q} discharge gauges active.")
+                elif n_rwl >= 1 or n_q >= 1:
+                    st.caption(f"Sensor status: Single gauge metric ({n_rwl} RWL, {n_q} Q) — check downstream flow locally.")
+                else:
+                    st.caption("Sensor status: River gauges offline/missing today — River-Missing calibration active; verify local streams manually.")
 
         st.divider()
-        st.subheader("District officer brief & SHAP explanation", anchor=False)
-        sel_dist = st.selectbox("Inspect district guidance", day_df["district"].tolist(), index=0)
-        row_d = day_df[day_df["district"] == sel_dist].iloc[0]
-        sv_d = explainer.shap_values(day_df[day_df["district"] == sel_dist][EXP_FEATS].astype(float))[0]
-        reasons, actions, conf = build_officer_guidance(row_d, sv_d, EXP_FEATS)
+        vis_left, vis_right = st.columns(2)
+        with vis_left:
+            X_sel = pd.DataFrame([row_d])[FEATURES_FULL].astype(float)
+            sv_d = explainer.shap_values(X_sel)[0]
+            render_shap_chart(sv_d, FEATURES_FULL, f"Why {sel_dist} has {row_d['prob_72h_pct']:.1f}% risk today (SHAP)")
+        with vis_right:
+            if not is_live:
+                d_obj = pd.to_datetime(sel_date)
+                s_win = (d_obj - timedelta(days=14)).strftime("%Y-%m-%d")
+                e_win = (d_obj + timedelta(days=6)).strftime("%Y-%m-%d")
+                hist = df_all[(df_all["district"] == sel_dist) & (df_all["date"].between(s_win, e_win))].sort_values("date").copy()
+                hist["72h Surge Prob %"] = hist["prob_y_surge_72h"] * 100
+                base_c = alt.Chart(hist).encode(x=alt.X("date:N", title="Date"))
+                bars = base_c.mark_bar(color="#90CAF9", opacity=0.7).encode(
+                    y=alt.Y("rain_1d:Q", title="Daily Rain (mm)"),
+                    tooltip=["date", alt.Tooltip("rain_1d:Q", format=".1f")],
+                )
+                line = base_c.mark_line(color="#C62828", strokeWidth=2.5, point=True).encode(
+                    y=alt.Y("72h Surge Prob %:Q", title="72h Surge Risk (%)", scale=alt.Scale(domain=[0, 100])),
+                    tooltip=["date", alt.Tooltip("72h Surge Prob %:Q", format=".1f")],
+                )
+                st.altair_chart(
+                    alt.layer(bars, line).resolve_scale(y="independent").properties(height=280, title=f"{sel_dist}: 3-week rainfall & 72h surge risk"),
+                    width="stretch",
+                )
+            else:
+                fc_df = fc_series[sel_dist]
+                fc_chart = alt.Chart(fc_df).mark_bar(cornerRadiusEnd=3).encode(
+                    x=alt.X("date:N", title="Date"),
+                    y=alt.Y("rain_mm:Q", title="Daily Rain (mm)"),
+                    color=alt.Color("period:N", scale=alt.Scale(domain=["Observed", "Forecast (next 72h)"], range=["#1565C0", "#EF6C00"]), legend=alt.Legend(orient="top", title="")),
+                    tooltip=["date", "period", alt.Tooltip("rain_mm:Q", format=".1f")],
+                ).properties(height=280, title=f"{sel_dist}: Recent Observed vs Next-72h Forecast Rain")
+                st.altair_chart(fc_chart, width="stretch")
 
-        g1, g2 = st.columns([1.0, 1.15])
-        with g1:
-            with st.container(border=True):
-                tier_d, _, _ = risk_tier(float(row_d["prob_y_hazard_72h"]))
-                st.markdown(f"### {sel_dist} — **{tier_d}** (`{row_d['prob_y_hazard_72h']*100:.1f}%` 72h surge/flood prob)")
-                st.markdown(f"**Sensor confidence:** {conf}")
-                st.markdown("**Top SHAP drivers:**")
-                for r in reasons:
-                    st.markdown(f"- {r}")
-                st.markdown("**Verification & preparedness checklist:**")
-                for a in actions:
-                    st.markdown(f"- {a}")
+        st.subheader("All 14 districts visual risk ranking", anchor=False)
+        rank_chart = alt.Chart(day_df).mark_bar(cornerRadiusEnd=3).encode(
+            y=alt.Y("district:N", sort="-x", title=""),
+            x=alt.X("prob_72h_pct:Q", title="72h River Surge Probability (%)", scale=alt.Scale(domain=[0, 100])),
+            color=alt.Color(
+                "Tier:N",
+                scale=alt.Scale(domain=["CRITICAL", "ALERT", "WATCH", "NORMAL"], range=["#C62828", "#EF6C00", "#F9A825", "#2E7D32"]),
+                legend=None,
+            ),
+            tooltip=["district", "Tier", alt.Tooltip("prob_72h_pct:Q", title="72h %"), alt.Tooltip("rain_3d_sum:Q", title="3d Rain (mm)", format=".1f")],
+        ).properties(height=320)
+        st.altair_chart(rank_chart, width="stretch")
 
-        with g2:
-            d_obj = pd.to_datetime(sel_date)
-            s_win = (d_obj - timedelta(days=14)).strftime("%Y-%m-%d")
-            e_win = (d_obj + timedelta(days=6)).strftime("%Y-%m-%d")
-            hist = df_all[(df_all["district"] == sel_dist) & (df_all["date"] >= s_win) & (df_all["date"] <= e_win)].sort_values("date")
-            hist_chart = hist[["date", "prob_y_hazard_72h", "prob_y_surge_24h", "rain_1d"]].copy()
-            hist_chart["72h Prob %"] = hist_chart["prob_y_hazard_72h"] * 100
-            hist_chart["24h Prob %"] = hist_chart["prob_y_surge_24h"] * 100
-
-            base_c = alt.Chart(hist_chart).encode(x=alt.X("date:N", title="Date"))
-            bars = base_c.mark_bar(color="#90CAF9", opacity=0.65).encode(
-                y=alt.Y("rain_1d:Q", title="Daily CHIRPS rain (mm)"),
-                tooltip=["date", alt.Tooltip("rain_1d:Q", format=".1f")],
-            )
-            line = base_c.mark_line(color="#C62828", strokeWidth=2.5, point=True).encode(
-                y=alt.Y("72h Prob %:Q", title="72h Surge/Flood Probability (%)", scale=alt.Scale(domain=[0, 100])),
-                tooltip=["date", alt.Tooltip("72h Prob %:Q", format=".1f"), alt.Tooltip("24h Prob %:Q", format=".1f")],
-            )
-            st.altair_chart(
-                alt.layer(bars, line).resolve_scale(y="independent").properties(
-                    height=310, title=f"{sel_dist}: 3-week rainfall & predicted 72h surge/flood probability"
-                ),
-                width="stretch",
-            )
-
-    else:
-        st.info(
-            "**Weather & Dam Monitoring Only (No Live Model Risk Scores):** Displays live Open-Meteo rainfall + forecast + "
-            "surface/subsurface forecast soil reading alongside latest KSEB dam levels (`live.json`). Model risk probabilities "
-            "and alert tiers are intentionally omitted here because live CWC river gauges are unavailable (`Full Model AP = 0.592` drops "
-            "to `0.273` if river inputs are left blank, and Open-Meteo forecast soil depths differ from training ERA5-Land layers)."
-        )
-        if st.button("Fetch live Open-Meteo weather & KSEB dam levels", type="primary", icon=":material/refresh:"):
-            with st.spinner("Fetching Open-Meteo & KSEB dam status..."):
-                res, om_err, dam_live, dam_source, dists = fetch_live_open_meteo_and_dams(json.dumps(centroids))
-                now_ist = datetime.now(timezone(timedelta(hours=5, minutes=30)))
-                now_iso = now_ist.strftime("%Y-%m-%dT%H:00")
-
-                dam_dist_pct = {d: [] for d in dists}
-                dam_rows_tbl = []
-                if dam_live and isinstance(dam_live.get("dams"), list):
-                    for dm in dam_live["dams"]:
-                        latest = dm.get("data", [{}])[0] if dm.get("data") else {}
-                        dname = dm.get("name", "")
-                        sp = str(latest.get("storagePercentage", "")).replace("%", "").strip()
-                        wl = latest.get("waterLevel", "")
-                        frl = dm.get("FRL", "")
-                        dam_rows_tbl.append({
-                            "Dam": dname, "FRL (m)": frl, "Water Level (m)": wl,
-                            "Storage %": sp, "Spillway": latest.get("spillwayRelease"), "Red Level": dm.get("redLevel"),
-                        })
-                        try:
-                            sp_f = float(sp)
-                            for td in DAM_NAME_TO_DIST.get(dname, []):
-                                dam_dist_pct[td].append(sp_f)
-                        except Exception:
-                            pass
-
-                if res is not None:
-                    rows_live = []
-                    for idx, dname in enumerate(dists):
-                        dl = res[idx]["daily"]
-                        times_d = dl["time"]
-                        today_str = now_ist.strftime("%Y-%m-%d")
-                        t_idx = times_d.index(today_str) if today_str in times_d else max(0, len(times_d) - 4)
-                        rains = [float(x or 0.0) for x in dl["precipitation_sum"]]
-                        r1 = rains[t_idx]
-                        r3 = sum(rains[max(0, t_idx - 2):t_idx + 1])
-                        r30 = sum(rains[max(0, t_idx - 29):t_idx + 1])
-                        f3 = sum(rains[t_idx + 1:t_idx + 4])
-
-                        hr = res[idx]["hourly"]
-                        htimes = hr["time"]
-                        h_idx = max([i for i, t in enumerate(htimes) if t <= now_iso], default=0)
-                        sm_deep = float(hr["soil_moisture_27_to_81cm"][h_idx] or np.nan)
-                        d_pct = float(max(dam_dist_pct[dname])) if dam_dist_pct[dname] else np.nan
-                        rows_live.append({
-                            "District": dname,
-                            "Today Rain (mm)": round(r1, 1),
-                            "3d Rain (mm)": round(r3, 1),
-                            "30d Rain (mm)": round(r30, 1),
-                            "Next-72h Forecast Rain (mm)": round(f3, 1),
-                            "Live Forecast Soil (27–81cm, raw)": round(sm_deep, 3) if pd.notna(sm_deep) else np.nan,
-                            "Tracked Dam Max %": round(d_pct, 1) if pd.notna(d_pct) else np.nan,
-                        })
-                    st.dataframe(pd.DataFrame(rows_live).sort_values("Next-72h Forecast Rain (mm)", ascending=False), hide_index=True, width="stretch")
-                else:
-                    st.warning(f"Live Open-Meteo API temporarily unavailable ({om_err}); showing KSEB dam monitor below.")
-
-                if dam_rows_tbl:
-                    st.subheader(f"KSEB dam monitor ({dam_source}, updated: {dam_live.get('lastUpdate', 'Unknown')})", anchor=False)
-                    st.dataframe(pd.DataFrame(dam_rows_tbl), hide_index=True, width="stretch")
-
+        with st.expander("View numeric district table"):
+            cols_show = ["district", "Tier", "prob_72h_pct", "prob_24h_pct", "rain_3d_sum", "rain_30d_sum", "dam_storage_pct_max", "dam_inflow_max"]
+            if not is_live:
+                cols_show.extend(["river_rwl_z_max", "river_q_z_max"])
+            else:
+                cols_show.append("forecast_rain_72h")
+            st.dataframe(day_df[cols_show].round(2), hide_index=True, width="stretch")
 
 # =====================================================================
-# TAB 2: ILLUSTRATIVE CONTINGENCY SENSITIVITY SIMULATOR
+# TAB 2: VISUAL PATTERNS & GLOBAL SHAP
 # =====================================================================
-with tab2:
-    st.subheader("Illustrative Contingency Sensitivity Simulator", anchor=False)
-    st.info(
-        "**Illustrative Only:** Allows DDMA officers to explore how the calibrated XGBoost models respond when rain, soil wetness, "
-        "or CWC river gauges change relative to a seeded day. Intermediate rolling rain windows (`2d`, `7d`, `14d`) are clamped monotonically "
-        "to preserve order; dam headroom stays at the seeded day value unless entered explicitly."
-    )
-
-    c_w1, c_w2 = st.columns(2)
-    with c_w1:
-        w_dist = st.selectbox("District", sorted(df_all["district"].unique()), index=sorted(df_all["district"].unique()).index("Wayanad"))
-    sub_w = df_all[df_all["district"] == w_dist].sort_values("date")
-    w_dates = sub_w["date"].tolist()
-    default_wd = "2024-07-29" if "2024-07-29" in w_dates else w_dates[-1]
-    with c_w2:
-        w_date = st.selectbox("Seed values from historical date", w_dates, index=w_dates.index(default_wd))
-
-    seed = sub_w[sub_w["date"] == w_date].iloc[0]
-    ns_w = norm_stats[w_dist]
-
-    col_s1, col_s2, col_s3 = st.columns(3)
-    with col_s1:
-        st.markdown("**Rainfall inputs (CHIRPS scale)**")
-        in_r1 = st.slider("Today's rain (mm)", 0.0, 250.0, float(seed["rain_1d"]))
-        in_r3 = st.slider("3-day rain sum (mm)", 0.0, 450.0, float(seed["rain_3d_sum"]))
-        in_r30 = st.slider("30-day monsoon buildup (mm)", 0.0, 1500.0, float(seed["rain_30d_sum"]))
-
-    with col_s2:
-        st.markdown("**Soil moisture (ERA5-Land)**")
-        in_sm_root = st.slider("Root-zone soil moisture (28–100 cm)", 0.10, 0.55, float(seed["sm_28_100"]), step=0.005)
-        in_sm_deep = st.slider("Deep soil moisture (100–255 cm)", 0.15, 0.55, float(seed["sm_100_255"]), step=0.005)
-        in_sm_rise = st.slider("3-day root wetting change", -0.05, 0.12, float(seed["sm_root_rise_3d"]) if pd.notna(seed["sm_root_rise_3d"]) else 0.01, step=0.005)
-
-    with col_s3:
-        st.markdown("**CWC river sensors & KSEB dams**")
-        sensor_online = st.checkbox("CWC river gauges online", value=bool(seed["has_river_sensor"]))
-        if sensor_online:
-            def_rwl = float(seed["river_rwl_z_max"]) if pd.notna(seed["river_rwl_z_max"]) else 1.0
-            def_q = float(seed["river_q_z_max"]) if pd.notna(seed["river_q_z_max"]) else 1.0
-            in_rwl = st.slider("CWC river water level (Z-score)", -2.0, 8.0, float(np.clip(def_rwl, -2.0, 8.0)), step=0.1)
-            in_q = st.slider("CWC river discharge (Z-score)", -2.0, 10.0, float(np.clip(def_q, -2.0, 10.0)), step=0.1)
-            in_rise = st.slider("3-day river level rise (delta Z)", -2.0, 6.0, float(np.clip(seed["river_rwl_rise_3d"] if pd.notna(seed["river_rwl_rise_3d"]) else 0.5, -2.0, 6.0)), step=0.1)
-        else:
-            in_rwl = in_q = in_rise = np.nan
-            st.warning("River inputs set to NaN (sensor offline simulation).")
-
-        has_dam = w_dist in DAM_DISTRICTS and pd.notna(seed["dam_storage_pct_max"])
-        if has_dam:
-            in_dam = st.slider("Tracked KSEB dam storage (% full)", 10.0, 100.0, float(np.clip(seed["dam_storage_pct_max"], 10.0, 100.0)))
-            in_hr = float(seed["dam_headroom_min_m"]) if pd.notna(seed["dam_headroom_min_m"]) else np.nan
-        else:
-            in_dam = np.nan
-            in_hr = np.nan
-
-    row_x = seed[FEATURES_FULL].copy()
-    row_x["rain_1d"] = in_r1
-    row_x["rain_2d_sum"] = min(in_r3, max(in_r1, float(seed["rain_2d_sum"])))
-    row_x["rain_3d_sum"] = in_r3
-    row_x["rain_7d_sum"] = max(in_r3, float(seed["rain_7d_sum"]))
-    row_x["rain_14d_sum"] = max(in_r3, float(seed["rain_14d_sum"]))
-    row_x["rain_30d_sum"] = max(in_r3, in_r30)
-    row_x["rain_burst_ratio"] = in_r3 / (max(in_r3, in_r30) + 1.0)
-    row_x["rain_zscore"] = (in_r1 - ns_w["rain_mean"]) / ns_w["rain_std"]
-    row_x["water_balance_1d"] = in_r1 - float(seed["era5_et0"] if pd.notna(seed["era5_et0"]) else 3.5)
-    row_x["sm_28_100"] = in_sm_root
-    row_x["sm_100_255"] = in_sm_deep
-    row_x["sm_root_rise_3d"] = in_sm_rise
-    row_x["sm_root_zscore"] = (in_sm_root - ns_w["sm_root_mean"]) / ns_w["sm_root_std"]
-    row_x["sm_deep_zscore"] = (in_sm_deep - ns_w["sm_deep_mean"]) / ns_w["sm_deep_std"]
-    row_x["saturation_x_burst"] = max(0.0, row_x["sm_root_zscore"]) * in_r3
-
-    if sensor_online:
-        row_x["river_rwl_z_max"] = in_rwl
-        row_x["river_rwl_z_mean"] = in_rwl * 0.85
-        row_x["river_q_z_max"] = in_q
-        row_x["river_q_z_mean"] = in_q * 0.85
-        row_x["river_rwl_rise_3d"] = in_rise
-    else:
-        for c in ["river_rwl_z_max", "river_rwl_z_mean", "river_q_z_max", "river_q_z_mean",
-                  "river_rwl_rise_1d", "river_rwl_rise_3d", "river_q_rise_1d", "river_q_rise_3d"]:
-            row_x[c] = np.nan
-
-    if has_dam:
-        row_x["dam_storage_pct_max"] = in_dam
-        row_x["dam_headroom_min_m"] = in_hr
-
-    X_live = pd.DataFrame([row_x])[EXP_FEATS].astype(float)
-    preds = {
-        k: float(apply_platt(clf.predict_proba(X_live[clf.get_booster().feature_names or EXP_FEATS])[:, 1], coef, icpt)[0])
-        for k, (clf, coef, icpt) in models.items()
-    }
-    tier_w, act_w, _ = risk_tier(preds["y_hazard_72h"])
-    sv_w = explainer.shap_values(X_live)[0]
-
-    st.divider()
-    with st.container(horizontal=True):
-        st.metric("Next-24h CWC Surge Prob", f"{preds['y_surge_24h']*100:.1f}%")
-        st.metric("Next-72h CWC Surge Prob", f"{preds['y_surge_72h']*100:.1f}%")
-        st.metric("Next-72h Surge/Flood Prob", f"{preds['y_hazard_72h']*100:.1f}%", delta=tier_w)
-
-    r_l, r_r = st.columns([1.0, 1.1])
-    with r_l:
-        row_sim = pd.Series({
-            "district": w_dist, "prob_y_hazard_72h": preds["y_hazard_72h"],
-            "active_rwl_gauges": 1 if sensor_online else 0, "active_q_gauges": 1 if sensor_online else 0,
-            "dam_storage_pct_max": in_dam, "dam_headroom_min_m": in_hr,
-        })
-        _, actions_w, conf_w = build_officer_guidance(row_sim, sv_w, EXP_FEATS)
-        with st.container(border=True):
-            st.markdown(f"**Tier ({tier_w}):** {act_w}")
-            st.markdown(f"**Sensor confidence:** {conf_w}")
-            for a in actions_w[1:]:
-                st.markdown(f"- {a}")
-    with r_r:
-        df_sh = pd.DataFrame({
-            "Factor": [PLAIN_LABELS.get(f, f) for f in EXP_FEATS], "Impact": sv_w,
-        }).assign(abs_v=lambda d: d["Impact"].abs()).sort_values("abs_v", ascending=False).head(8)
-        ch_sh = alt.Chart(df_sh).mark_bar().encode(
-            y=alt.Y("Factor:N", sort="-x", title=""),
-            x=alt.X("Impact:Q", title="SHAP push (+ raises risk, - lowers risk)"),
-            color=alt.condition(alt.datum.Impact > 0, alt.value("#C62828"), alt.value("#1565C0")),
-            tooltip=["Factor", alt.Tooltip("Impact:Q", format="+.3f")],
-        ).properties(height=260, title="Illustrative live SHAP breakdown")
-        st.altair_chart(ch_sh, width="stretch")
-
-
-# =====================================================================
-# TAB 3: PATTERNS & CORRELATIONS EXPLORER
-# =====================================================================
-with tab3:
-    st.subheader("Data-driven patterns & correlations (2018–2024)", anchor=False)
-    p1, p2 = st.columns([1.05, 1.0])
+with tab_patterns:
+    st.subheader("What drives river flood surges across Kerala? (Visual SHAP & Patterns)", anchor=False)
+    p1, p2 = st.columns(2)
     with p1:
-        st.markdown("**Pearson correlations with Next-72h CWC River Surge**")
-        corr_s = t_corr["y_surge_72h"].drop(["y_surge_72h", "y_hazard_72h", "y_surge_24h"], errors="ignore").reset_index()
-        corr_s.columns = ["Feature", "Pearson_r"]
-        corr_s["Label"] = corr_s["Feature"].map(lambda k: PLAIN_LABELS.get(k, k))
-        corr_s = corr_s.sort_values("Pearson_r", ascending=False)
-        ch_c = alt.Chart(corr_s).mark_bar().encode(
-            y=alt.Y("Label:N", sort="-x", title=""),
-            x=alt.X("Pearson_r:Q", title="Correlation with Next-72h River Surge (r)"),
-            color=alt.condition(alt.datum.Pearson_r > 0, alt.value("#1565C0"), alt.value("#9E9E9E")),
-            tooltip=["Label", alt.Tooltip("Pearson_r:Q", format=".3f")],
-        ).properties(height=360)
-        st.altair_chart(ch_c, width="stretch")
+        top_s = t_shap.head(10).copy()
+        top_s["Factor"] = top_s["feature"].map(lambda k: PLAIN_LABELS.get(k, k))
+        sh_melt = top_s.melt(
+            id_vars=["Factor", "mean_abs_shap_river_present"],
+            value_vars=["mean_abs_shap_river_present", "mean_abs_shap_river_missing"],
+            var_name="Sensor Mode",
+            value_name="Mean |SHAP|",
+        )
+        sh_melt["Sensor Mode"] = sh_melt["Sensor Mode"].map({
+            "mean_abs_shap_river_present": "River Gauges Online",
+            "mean_abs_shap_river_missing": "River Gauges Missing (Live)",
+        })
+        sh_chart = alt.Chart(sh_melt).mark_bar().encode(
+            y=alt.Y("Factor:N", sort=alt.EncodingSortField("mean_abs_shap_river_present", order="descending"), title=""),
+            x=alt.X("Mean |SHAP|:Q", title="Average SHAP Impact on Sealed 2025 Predictions"),
+            color=alt.Color("Sensor Mode:N", scale=alt.Scale(domain=["River Gauges Online", "River Gauges Missing (Live)"], range=["#1565C0", "#EF6C00"]), legend=alt.Legend(orient="top")),
+            yOffset="Sensor Mode:N",
+            tooltip=["Factor", "Sensor Mode", alt.Tooltip("Mean |SHAP|:Q", format=".3f")],
+        ).properties(height=360, title="Global SHAP Drivers: Online Gauges vs Live Missing-Gauge Mode")
+        st.altair_chart(sh_chart, width="stretch")
 
     with p2:
-        st.markdown("**Soil moisture decorrelation & key ablation insight**")
-        with st.container(border=True):
-            st.markdown(
-                "- **ERA5-Land vs Old API Proxy:** Deep soil (`sm_100_255`, `r = 0.34`) and root-zone soil (`sm_28_100`, `r = 0.56`) "
-                "are far less collinear with 30-day rainfall than the old CHIRPS API proxy (`r = 0.94`).\n"
-                "- **When Soil Moisture & Dams Matter Most:** River gauges give most of the skill (`AP = 0.743` at 24h for Rain+Terrain+Rivers vs `0.738` Full Model). Soil moisture and dams help when river data is absent (`0.252 -> 0.408` AP at 24h), but add little when river data is present."
-            )
-        st.markdown("**Top Global SHAP Drivers (`y_hazard_72h` on 2023–2024 Test)**")
-        top_sh = t_shap.head(8).copy()
-        top_sh["Factor"] = top_sh["feature"].map(lambda f: PLAIN_LABELS.get(f, f))
-        st.dataframe(top_sh[["Factor", "mean_abs_shap"]].rename(columns={"mean_abs_shap": "Mean |SHAP|"}).round(3), hide_index=True, width="stretch")
+        corr_s = t_corr["y_surge_72h"].drop(["y_surge_72h", "y_surge_24h"], errors="ignore").reset_index()
+        corr_s.columns = ["Feature", "Pearson_r"]
+        corr_s["Factor"] = corr_s["Feature"].map(lambda k: PLAIN_LABELS.get(k, k))
+        corr_chart = alt.Chart(corr_s).mark_bar().encode(
+            y=alt.Y("Factor:N", sort="-x", title=""),
+            x=alt.X("Pearson_r:Q", title="Correlation with Next-72h River Surge (2018–2025)"),
+            color=alt.condition(alt.datum.Pearson_r > 0, alt.value("#1565C0"), alt.value("#78909C")),
+            tooltip=["Factor", alt.Tooltip("Pearson_r:Q", format=".3f")],
+        ).properties(height=360, title="Linear Correlation of Hydro-Met Factors with 72h River Surges")
+        st.altair_chart(corr_chart, width="stretch")
 
-    st.subheader("District hazard profiles (2018–2024)", anchor=False)
-    pat_view = t_pat[[
-        "district", "base_rate_pct", "rwl_coverage_pct", "has_kseb_dams",
-        "median_3d_rain_on_hazard_mm", "median_3d_rain_normal_mm", "hazard_rate_when_rain3d_100_wet_pct",
-    ]].rename(columns={
-        "district": "District", "base_rate_pct": "Hazard Days %", "rwl_coverage_pct": "CWC RWL Coverage %",
-        "has_kseb_dams": "KSEB Major Dams", "median_3d_rain_on_hazard_mm": "Median 3d Rain on Events (mm)",
-        "median_3d_rain_normal_mm": "Median 3d Rain Normal (mm)", "hazard_rate_when_rain3d_100_wet_pct": "Event Rate if 3d>=100mm & Wet Soil (%)",
-    })
-    st.dataframe(pat_view, hide_index=True, width="stretch")
-
-
-# =====================================================================
-# TAB 4: TRUSTWORTHINESS, 5-WAY ABLATION & AUDIT
-# =====================================================================
-with tab4:
-    st.subheader("Zero-leakage evaluation on unseen 2023–2024 monsoon years", anchor=False)
-    st.caption(
-        "Train: 2018–2021 (20,454 rows) | Platt Calibration: 2022 (5,110 rows) | Out-of-Time Test: 2023–2024 (10,220 rows for 24h; 10,192 for 72h). "
-        "All PR-AUC figures use exact Average Precision (`average_precision_score`)."
+    pat_m = t_pat.melt(
+        id_vars=["district", "surge_72h_rate_pct"],
+        value_vars=["median_3d_rain_on_surge_mm", "median_3d_rain_normal_mm"],
+        var_name="Condition",
+        value_name="Median 3-Day Rain (mm)",
     )
+    pat_m["Condition"] = pat_m["Condition"].map({
+        "median_3d_rain_on_surge_mm": "During 72h Surge Days",
+        "median_3d_rain_normal_mm": "During Normal Days",
+    })
+    pat_chart = alt.Chart(pat_m).mark_bar().encode(
+        y=alt.Y("district:N", sort=alt.EncodingSortField("surge_72h_rate_pct", order="descending"), title=""),
+        x=alt.X("Median 3-Day Rain (mm):Q", title="Median 3-Day Rainfall (mm)"),
+        color=alt.Color("Condition:N", scale=alt.Scale(domain=["During 72h Surge Days", "During Normal Days"], range=["#C62828", "#90CAF9"]), legend=alt.Legend(orient="top")),
+        yOffset="Condition:N",
+        tooltip=["district", "Condition", alt.Tooltip("Median 3-Day Rain (mm):Q", format=".1f")],
+    ).properties(height=340, title="District Rainfall Thresholds: Surge Days vs Normal Days (2018–2025)")
+    st.altair_chart(pat_chart, width="stretch")
+
+    with st.expander("View district patterns numbers"):
+        st.dataframe(t_pat, hide_index=True, width="stretch")
+
+# =====================================================================
+# TAB 3: HONEST AUDIT & SEALED 2025 VERIFICATION
+# =====================================================================
+with tab_audit:
+    st.subheader("Sealed 2025 Verification & River-Dropout Proof", anchor=False)
+    st.caption("All features, extended KSEB dam variables, and dual Platt calibrators were frozen on **2022 only**, then tested **once** on sealed **2025** (`5,110` rows).")
 
     with st.container(horizontal=True):
-        st.metric("Next-24h River Surge AP", "0.738", "0.743 Rain+Terrain+Rivers / 0.408 Persistence")
-        st.metric("Next-24h ROC-AUC", "0.974", "Brier = 0.0174 (vs 0.0274 Persistence)")
-        st.metric("Next-72h Hazard AP", "0.601", "vs 0.319 Persistence / 0.250 Rain+Terrain")
-        st.metric("24h New-Onset AP", "0.346", "Recall 19.3% @ 56.3% Prec (th=0.451)")
+        st.metric("Sealed 2025 River-Present AP (24h / 72h)", "0.612 / 0.577", "ROC-AUC: 0.954 / 0.920")
+        st.metric("Sealed 2025 River-Missing AP (24h / 72h)", "0.299 / 0.387", "Up from 0.165 / 0.298 (No-Dropout)")
+        st.metric("72h New-Onset Surge Recall / Prec", "31.3% / 40.3%", "31.7% / 28.8% when rivers missing")
+        st.metric("2025 Tier Event Separation (72h)", "3.0% -> 72.4%", "Normal vs Critical (River Present)")
 
-    st.markdown("**5-Way Ablation & Benchmarks (`phase2_ablation_5way.csv`, 2023–2024 Out-of-Time Test)**")
-    st.dataframe(t_abl[["target", "model", "pr_auc", "roc_auc", "brier", "recall", "precision", "f1"]], hide_index=True, width="stretch")
+    fig1, fig2 = st.columns(2)
+    with fig1:
+        st.image(os.path.join(FIG_DIR, "phase2_1_fig1_river_dropout_lift.png"), caption="Sealed 2025 AP: River-Dropout preserves skill when live gauges are missing", width="stretch")
+    with fig2:
+        st.image(os.path.join(FIG_DIR, "phase2_1_fig2_calibration_2025.png"), caption="Sealed 2025 Calibration Reliability (River-Present vs River-Missing)", width="stretch")
 
-    st.markdown("**New-Onset Surge Evaluation (`phase2_onset_metrics.csv`, days NOT surging on day t -> Persistence Recall = 0%)**")
-    st.dataframe(t_on[["target", "model", "pos_test", "threshold", "pr_auc", "roc_auc", "recall", "precision", "f1"]], hide_index=True, width="stretch")
-
-    fig_c1, fig_c2 = st.columns(2)
-    with fig_c1:
-        st.image(os.path.join(FIG_DIR, "phase2_fig1_model_lift.png"), caption="5-Way Ablation AP (2023–2024 Unseen Test)", width="stretch")
-        st.image(os.path.join(FIG_DIR, "phase2_fig3_calibration_patterns.png"), caption="Calibration Reliability Curve (2023–2024 Unseen Test)", width="stretch")
-    with fig_c2:
-        st.image(os.path.join(FIG_DIR, "phase2_fig4_july2024_wayanad_kerala.png"), caption="July–Aug 2024 Out-of-Time CWC River Surge Replay (Does not predict landslides)", width="stretch")
-
-    with st.expander("Documented CWC Datum Corrections (`station_datum_shifts.csv`) & Methodological Limitations"):
-        st.markdown(
-            "- **Separate Experiments (Not Directly Comparable):** This 2018–2024 Phase 2 experiment evaluates XGBoost on gauge-defined CWC river surges (`91.8%` involving datum-invariant Q) plus IFI v3.0 floods (`IFI adds 11 positives in 2023 and 0 in 2024`). It does **not** include the Stage 1 LSTM from the 2018–2021 KSDMA feasibility baseline (`PR-AUC = 0.0471`).\n"
-            "- **Post-Test Audit Correction:** Initial causal regime detrending clipped multi-day floods (e.g., Pathanamthitta Aug 16–19, 2018); replaced after inspecting 2023–2024 outputs with the explicit station datum-offset table below.\n"
-            "- **Data & Latency Limits:** Evaluation uses same-day observed CHIRPS, ERA5-Land, and CWC inputs. Missing gauges default to non-surge when neither active Q nor RWL crosses threshold. Kerala SW telemetry was excluded due to its 2023 blackout and ultrasonic bridge-clearance inversions."
-        )
+    with st.expander("Detailed Evaluation Tables (Sealed 2025, 2022 Val) & Station Datum Shifts"):
+        st.markdown("**Sealed 2025 Complete Results (`phase2_1_sealed_2025.csv`)**")
+        st.dataframe(t_s25[["split", "target", "model", "pos", "pr_auc", "roc_auc", "brier", "recall", "precision", "f1"]], hide_index=True, width="stretch")
+        st.markdown("**Sealed 2025 New-Onset Surge Results (`phase2_1_onset_2025.csv`)**")
+        st.dataframe(t_on25[["split", "target", "model", "pos", "pr_auc", "recall", "precision", "f1"]], hide_index=True, width="stretch")
+        st.markdown("**2022 Validation Set Results (`phase2_1_val_2022.csv`)**")
+        st.dataframe(t_v22[["split", "target", "model", "pos", "pr_auc", "roc_auc", "recall", "precision", "f1"]], hide_index=True, width="stretch")
+        st.markdown("**Documented CWC Station Datum Corrections (`station_datum_shifts.csv`)**")
         st.dataframe(t_shifts, hide_index=True, width="stretch")
-        st.markdown("**Reference: Original 2018–2021 KSDMA Feasibility Baseline (`stage2_xgboost_metrics.csv`)**")
-        st.dataframe(t_old_xgb[["model", "num_features", "macro_f1", "risk3_recall", "binary_disaster_pr_auc", "dedicated_head_pr_auc"]], hide_index=True, width="stretch")

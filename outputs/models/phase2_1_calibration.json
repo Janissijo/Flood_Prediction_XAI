@@ -1,0 +1,140 @@
+{
+  "y_surge_24h": {
+    "model_file": "phase2_1_y_surge_24h.json",
+    "features": [
+      "rain_1d",
+      "rain_2d_sum",
+      "rain_3d_sum",
+      "rain_7d_sum",
+      "rain_14d_sum",
+      "rain_30d_sum",
+      "rain_burst_ratio",
+      "rain_zscore",
+      "water_balance_1d",
+      "elevation",
+      "slope",
+      "hand",
+      "twi",
+      "sin_doy",
+      "cos_doy",
+      "dam_storage_pct_max",
+      "dam_headroom_min_m",
+      "dam_alert_tier_max",
+      "dam_spillway_sum",
+      "dam_rule_headroom_min_m",
+      "dam_inflow_max",
+      "dam_outflow_sum",
+      "dam_net_inflow_max",
+      "river_rwl_z_max",
+      "river_rwl_z_mean",
+      "river_q_z_max",
+      "river_q_z_mean",
+      "river_rwl_rise_1d",
+      "river_rwl_rise_3d",
+      "river_q_rise_1d",
+      "river_q_rise_3d"
+    ],
+    "platt_present": {
+      "coef": 1.199293613433838,
+      "intercept": -0.3693666458129883,
+      "th": 0.3089
+    },
+    "platt_missing": {
+      "coef": 1.1802488565444946,
+      "intercept": -0.42404040694236755,
+      "th": 0.3647
+    }
+  },
+  "y_surge_72h": {
+    "model_file": "phase2_1_y_surge_72h.json",
+    "features": [
+      "rain_1d",
+      "rain_2d_sum",
+      "rain_3d_sum",
+      "rain_7d_sum",
+      "rain_14d_sum",
+      "rain_30d_sum",
+      "rain_burst_ratio",
+      "rain_zscore",
+      "water_balance_1d",
+      "elevation",
+      "slope",
+      "hand",
+      "twi",
+      "sin_doy",
+      "cos_doy",
+      "dam_storage_pct_max",
+      "dam_headroom_min_m",
+      "dam_alert_tier_max",
+      "dam_spillway_sum",
+      "dam_rule_headroom_min_m",
+      "dam_inflow_max",
+      "dam_outflow_sum",
+      "dam_net_inflow_max",
+      "river_rwl_z_max",
+      "river_rwl_z_mean",
+      "river_q_z_max",
+      "river_q_z_mean",
+      "river_rwl_rise_1d",
+      "river_rwl_rise_3d",
+      "river_q_rise_1d",
+      "river_q_rise_3d"
+    ],
+    "platt_present": {
+      "coef": 1.1279951333999634,
+      "intercept": -0.6615957021713257,
+      "th": 0.3643
+    },
+    "platt_missing": {
+      "coef": 1.2636686563491821,
+      "intercept": -0.4387918710708618,
+      "th": 0.3698
+    }
+  },
+  "y_hazard_72h": {
+    "model_file": "phase2_1_y_hazard_72h.json",
+    "features": [
+      "rain_1d",
+      "rain_2d_sum",
+      "rain_3d_sum",
+      "rain_7d_sum",
+      "rain_14d_sum",
+      "rain_30d_sum",
+      "rain_burst_ratio",
+      "rain_zscore",
+      "water_balance_1d",
+      "elevation",
+      "slope",
+      "hand",
+      "twi",
+      "sin_doy",
+      "cos_doy",
+      "dam_storage_pct_max",
+      "dam_headroom_min_m",
+      "dam_alert_tier_max",
+      "dam_spillway_sum",
+      "dam_rule_headroom_min_m",
+      "dam_inflow_max",
+      "dam_outflow_sum",
+      "dam_net_inflow_max",
+      "river_rwl_z_max",
+      "river_rwl_z_mean",
+      "river_q_z_max",
+      "river_q_z_mean",
+      "river_rwl_rise_1d",
+      "river_rwl_rise_3d",
+      "river_q_rise_1d",
+      "river_q_rise_3d"
+    ],
+    "platt_present": {
+      "coef": 1.0833169221878052,
+      "intercept": -0.8963114023208618,
+      "th": 0.383
+    },
+    "platt_missing": {
+      "coef": 1.1384364366531372,
+      "intercept": -0.7455576658248901,
+      "th": 0.3409
+    }
+  }
+}

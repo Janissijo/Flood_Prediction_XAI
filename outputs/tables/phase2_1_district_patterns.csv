@@ -1,0 +1,15 @@
+district,surge_72h_rate_pct,median_3d_rain_on_surge_mm,median_3d_rain_normal_mm,median_inflow_on_surge,has_kseb_dams
+Alappuzha,9.97,46.3,12.5,59.5,Yes
+Ernakulam,10.62,74.6,17.7,146.5,Yes
+Idukki,6.54,70.6,15.4,137.5,Yes
+Kannur,4.39,95.4,13.4,,No
+Kasaragod,10.89,90.5,8.5,,No
+Kollam,5.62,49.6,15.3,,No
+Kottayam,10.89,56.0,18.2,,No
+Kozhikode,9.66,140.7,18.4,33.6,Yes
+Malappuram,8.84,67.1,9.3,,No
+Palakkad,10.41,69.2,11.3,,No
+Pathanamthitta,13.7,67.2,17.4,53.0,Yes
+Thiruvananthapuram,7.61,47.5,11.9,,No
+Thrissur,10.89,69.0,10.7,88.9,Yes
+Wayanad,4.45,58.8,5.8,53.2,Yes

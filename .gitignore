@@ -9,12 +9,17 @@
 !/Data/kerala_districts_fixed_topographic_features.csv
 !/Data/phase2_scored_2018_2024.parquet
 !/Data/phase2_norm_stats.json
+!/Data/phase2_1_scored_2018_2025.parquet
+!/Data/phase2_1_norm_stats.json
+!/Data/kerala_districts_wgs84.geojson
+!/Data/kerala_sensors_map.json
 !/Data/kerala_district_centroids.json
 !/Data/dams_cache/
 /Data/dams_cache/*
 !/Data/dams_cache/live.json
 !/Data/dams_cache/irrigation_live.json
 /audit_downloads/
+/logs/
 *.bak
 *.pptx
 *.pdf

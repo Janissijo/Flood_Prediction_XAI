@@ -1,0 +1,547 @@
+{
+  "stations": [
+    {
+      "name": "ADKASTHALA",
+      "kind": "CWC Discharge & CWC River Level",
+      "lat": 12.675,
+      "lon": 75.115,
+      "districts": [
+        "Kasaragod"
+      ]
+    },
+    {
+      "name": "ARANGALI",
+      "kind": "CWC Discharge & CWC River Level",
+      "lat": 10.28611,
+      "lon": 76.32222,
+      "districts": [
+        "Thrissur"
+      ]
+    },
+    {
+      "name": "ARKKANNUR",
+      "kind": "CWC Discharge & CWC River Level",
+      "lat": 8.8725,
+      "lon": 76.84667,
+      "districts": [
+        "Kollam"
+      ]
+    },
+    {
+      "name": "ARUVIPURAM",
+      "kind": "CWC Discharge & CWC River Level",
+      "lat": 8.42,
+      "lon": 77.0925,
+      "districts": [
+        "Thiruvananthapuram"
+      ]
+    },
+    {
+      "name": "AYILAM",
+      "kind": "CWC Discharge & CWC River Level",
+      "lat": 8.71528,
+      "lon": 76.85417,
+      "districts": [
+        "Thiruvananthapuram"
+      ]
+    },
+    {
+      "name": "CHAKKALAKUTH",
+      "kind": "CWC Discharge & CWC River Level",
+      "lat": 11.26417,
+      "lon": 76.23861,
+      "districts": [
+        "Malappuram"
+      ]
+    },
+    {
+      "name": "ERINJIPUZHA",
+      "kind": "CWC Discharge & CWC River Level",
+      "lat": 12.49583,
+      "lon": 75.15694,
+      "districts": [
+        "Kasaragod"
+      ]
+    },
+    {
+      "name": "KALAMPUR",
+      "kind": "CWC Discharge",
+      "lat": 9.99056,
+      "lon": 76.63222,
+      "districts": [
+        "Ernakulam"
+      ]
+    },
+    {
+      "name": "KALATHUKADAVU",
+      "kind": "CWC Discharge",
+      "lat": 9.71972,
+      "lon": 76.77833,
+      "districts": [
+        "Kottayam"
+      ]
+    },
+    {
+      "name": "KALLOOPPARA",
+      "kind": "CWC Discharge & CWC River Level",
+      "lat": 9.40361,
+      "lon": 76.65028,
+      "districts": [
+        "Alappuzha",
+        "Pathanamthitta"
+      ]
+    },
+    {
+      "name": "KARATHODU",
+      "kind": "CWC Discharge & CWC River Level",
+      "lat": 11.05694,
+      "lon": 76.03944,
+      "districts": [
+        "Malappuram"
+      ]
+    },
+    {
+      "name": "KIDANGOOR",
+      "kind": "CWC Discharge",
+      "lat": 9.675,
+      "lon": 76.60278,
+      "districts": [
+        "Kottayam"
+      ]
+    },
+    {
+      "name": "KONDAZHY",
+      "kind": "CWC Discharge & CWC River Level",
+      "lat": 10.72333,
+      "lon": 76.40194,
+      "districts": [
+        "Thrissur"
+      ]
+    },
+    {
+      "name": "KOTTAPURAM",
+      "kind": "CWC Discharge & CWC River Level",
+      "lat": 10.67778,
+      "lon": 76.20056,
+      "districts": [
+        "Thrissur"
+      ]
+    },
+    {
+      "name": "KOTTATHARA",
+      "kind": "CWC Discharge & CWC River Level",
+      "lat": 11.12333,
+      "lon": 76.67944,
+      "districts": [
+        "Palakkad"
+      ]
+    },
+    {
+      "name": "KUMBIDI",
+      "kind": "CWC Discharge & CWC River Level",
+      "lat": 10.85444,
+      "lon": 76.02,
+      "districts": [
+        "Palakkad"
+      ]
+    },
+    {
+      "name": "KUNIYIL",
+      "kind": "CWC Discharge",
+      "lat": 11.23944,
+      "lon": 76.02333,
+      "districts": [
+        "Malappuram"
+      ]
+    },
+    {
+      "name": "KUTTYADI",
+      "kind": "CWC Discharge & CWC River Level",
+      "lat": 11.65083,
+      "lon": 75.75833,
+      "districts": [
+        "Kozhikode"
+      ]
+    },
+    {
+      "name": "MADAMON",
+      "kind": "CWC Discharge",
+      "lat": 9.36389,
+      "lon": 76.83778,
+      "districts": [
+        "Pathanamthitta"
+      ]
+    },
+    {
+      "name": "MALAKKARA",
+      "kind": "CWC Discharge",
+      "lat": 9.32917,
+      "lon": 76.66389,
+      "districts": [
+        "Alappuzha",
+        "Pathanamthitta"
+      ]
+    },
+    {
+      "name": "MANAKKAD",
+      "kind": "CWC Discharge & CWC River Level",
+      "lat": 9.90889,
+      "lon": 76.69611,
+      "districts": [
+        "Idukki"
+      ]
+    },
+    {
+      "name": "MANIKAL",
+      "kind": "CWC Discharge & CWC River Level",
+      "lat": 9.53111,
+      "lon": 76.91222,
+      "districts": [
+        "Kottayam"
+      ]
+    },
+    {
+      "name": "MANKARA",
+      "kind": "CWC Discharge & CWC River Level",
+      "lat": 10.76111,
+      "lon": 76.48611,
+      "districts": [
+        "Palakkad"
+      ]
+    },
+    {
+      "name": "MUTHANKERA",
+      "kind": "CWC Discharge & CWC River Level",
+      "lat": 11.80806,
+      "lon": 76.08417,
+      "districts": [
+        "Wayanad"
+      ]
+    },
+    {
+      "name": "NEELEESWARAM",
+      "kind": "CWC Discharge & CWC River Level",
+      "lat": 10.18361,
+      "lon": 76.49556,
+      "districts": [
+        "Ernakulam"
+      ]
+    },
+    {
+      "name": "NELLIPPALLI",
+      "kind": "CWC Discharge & CWC River Level",
+      "lat": 9.02778,
+      "lon": 76.92472,
+      "districts": [
+        "Kollam"
+      ]
+    },
+    {
+      "name": "PALAKADAVU",
+      "kind": "CWC Discharge & CWC River Level",
+      "lat": 10.425,
+      "lon": 76.23778,
+      "districts": [
+        "Thrissur"
+      ]
+    },
+    {
+      "name": "PALLIPPADY",
+      "kind": "CWC Discharge & CWC River Level",
+      "lat": 10.03944,
+      "lon": 76.61639,
+      "districts": [
+        "Ernakulam"
+      ]
+    },
+    {
+      "name": "PATTAZHY",
+      "kind": "CWC Discharge & CWC River Level",
+      "lat": 9.07278,
+      "lon": 76.76111,
+      "districts": [
+        "Kollam"
+      ]
+    },
+    {
+      "name": "PERUMANNU",
+      "kind": "CWC Discharge & CWC River Level",
+      "lat": 11.9823,
+      "lon": 75.58416,
+      "districts": [
+        "Kannur"
+      ]
+    },
+    {
+      "name": "PERUVAMPADAM",
+      "kind": "CWC Discharge",
+      "lat": 11.3153,
+      "lon": 76.19635,
+      "districts": [
+        "Malappuram"
+      ]
+    },
+    {
+      "name": "POOKKAYAM",
+      "kind": "CWC Discharge & CWC River Level",
+      "lat": 12.45846,
+      "lon": 75.27634,
+      "districts": [
+        "Kasaragod"
+      ]
+    },
+    {
+      "name": "PUDUR",
+      "kind": "CWC Discharge & CWC River Level",
+      "lat": 10.7775,
+      "lon": 76.51222,
+      "districts": [
+        "Palakkad"
+      ]
+    },
+    {
+      "name": "PULAMANTHOLE",
+      "kind": "CWC Discharge & CWC River Level",
+      "lat": 10.89806,
+      "lon": 76.19194,
+      "districts": [
+        "Palakkad"
+      ]
+    },
+    {
+      "name": "PULLAKKAYAR",
+      "kind": "CWC Discharge",
+      "lat": 9.57444,
+      "lon": 76.88611,
+      "districts": [
+        "Kottayam"
+      ]
+    },
+    {
+      "name": "RAMAMANGALAM",
+      "kind": "CWC Discharge",
+      "lat": 9.94361,
+      "lon": 76.47833,
+      "districts": [
+        "Ernakulam"
+      ]
+    },
+    {
+      "name": "THOTTATHINKADAVU",
+      "kind": "CWC Discharge & CWC River Level",
+      "lat": 11.36194,
+      "lon": 76.00194,
+      "districts": [
+        "Kozhikode"
+      ]
+    },
+    {
+      "name": "THUMPAMON",
+      "kind": "CWC Discharge & CWC River Level",
+      "lat": 9.22778,
+      "lon": 76.7,
+      "districts": [
+        "Alappuzha",
+        "Pathanamthitta"
+      ]
+    },
+    {
+      "name": "VANDIPERIYAR",
+      "kind": "CWC Discharge & CWC River Level",
+      "lat": 9.57333,
+      "lon": 77.09056,
+      "districts": [
+        "Idukki"
+      ]
+    },
+    {
+      "name": "VELLAIKADAVU",
+      "kind": "CWC Discharge & CWC River Level",
+      "lat": 8.49806,
+      "lon": 77.0125,
+      "districts": [
+        "Thiruvananthapuram"
+      ]
+    }
+  ],
+  "dams": [
+    {
+      "name": "Anathode",
+      "kind": "KSEB Dam",
+      "lat": 9.34167,
+      "lon": 77.15,
+      "districts": [
+        "Pathanamthitta",
+        "Alappuzha"
+      ]
+    },
+    {
+      "name": "Anayirankal",
+      "kind": "KSEB Dam",
+      "lat": 10.00952,
+      "lon": 77.20724,
+      "districts": [
+        "Idukki",
+        "Ernakulam"
+      ]
+    },
+    {
+      "name": "Banasura Sagar",
+      "kind": "KSEB Dam",
+      "lat": 11.6709,
+      "lon": 75.9504,
+      "districts": [
+        "Wayanad"
+      ]
+    },
+    {
+      "name": "Chenkulam",
+      "kind": "KSEB Dam",
+      "lat": 10.01083,
+      "lon": 77.0325,
+      "districts": [
+        "Idukki",
+        "Ernakulam"
+      ]
+    },
+    {
+      "name": "Erattayar",
+      "kind": "KSEB Dam",
+      "lat": 9.8103,
+      "lon": 77.106,
+      "districts": [
+        "Idukki",
+        "Ernakulam"
+      ]
+    },
+    {
+      "name": "Idamalayar",
+      "kind": "KSEB Dam",
+      "lat": 10.22187,
+      "lon": 76.70604,
+      "districts": [
+        "Idukki",
+        "Ernakulam"
+      ]
+    },
+    {
+      "name": "Idukki",
+      "kind": "KSEB Dam",
+      "lat": 9.8436,
+      "lon": 76.9762,
+      "districts": [
+        "Idukki",
+        "Ernakulam"
+      ]
+    },
+    {
+      "name": "Kakkayam",
+      "kind": "KSEB Dam",
+      "lat": 11.551,
+      "lon": 75.925,
+      "districts": [
+        "Kozhikode"
+      ]
+    },
+    {
+      "name": "Kallar",
+      "kind": "KSEB Dam",
+      "lat": 9.8255,
+      "lon": 77.1562,
+      "districts": [
+        "Idukki",
+        "Ernakulam"
+      ]
+    },
+    {
+      "name": "Kallarkutty",
+      "kind": "KSEB Dam",
+      "lat": 9.98,
+      "lon": 77.00139,
+      "districts": [
+        "Idukki",
+        "Ernakulam"
+      ]
+    },
+    {
+      "name": "Kundala",
+      "kind": "KSEB Dam",
+      "lat": 10.14359,
+      "lon": 77.19868,
+      "districts": [
+        "Idukki",
+        "Ernakulam"
+      ]
+    },
+    {
+      "name": "Mattupetty",
+      "kind": "KSEB Dam",
+      "lat": 10.1063,
+      "lon": 77.1238,
+      "districts": [
+        "Idukki",
+        "Ernakulam"
+      ]
+    },
+    {
+      "name": "Moozhiyar",
+      "kind": "KSEB Dam",
+      "lat": 9.308,
+      "lon": 77.0656,
+      "districts": [
+        "Pathanamthitta",
+        "Alappuzha"
+      ]
+    },
+    {
+      "name": "Pamba",
+      "kind": "KSEB Dam",
+      "lat": 9.3906,
+      "lon": 77.1598,
+      "districts": [
+        "Pathanamthitta",
+        "Alappuzha"
+      ]
+    },
+    {
+      "name": "Pambla",
+      "kind": "KSEB Dam",
+      "lat": 9.962,
+      "lon": 76.9568,
+      "districts": [
+        "Idukki",
+        "Ernakulam"
+      ]
+    },
+    {
+      "name": "Ponmudi",
+      "kind": "KSEB Dam",
+      "lat": 9.9604,
+      "lon": 77.0565,
+      "districts": [
+        "Idukki",
+        "Ernakulam"
+      ]
+    },
+    {
+      "name": "Poringalkuthu",
+      "kind": "KSEB Dam",
+      "lat": 10.3152,
+      "lon": 76.6344,
+      "districts": [
+        "Thrissur",
+        "Ernakulam"
+      ]
+    },
+    {
+      "name": "Sholayar",
+      "kind": "KSEB Dam",
+      "lat": 10.3178,
+      "lon": 76.7342,
+      "districts": [
+        "Thrissur",
+        "Ernakulam"
+      ]
+    }
+  ]
+}
