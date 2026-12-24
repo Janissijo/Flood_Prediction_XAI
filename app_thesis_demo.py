@@ -389,7 +389,7 @@ def render_shap_chart(sv: np.ndarray, feats: list[str], title_txt: str):
 # =====================================================================
 # LOAD MODELS & DATA
 # =====================================================================
-CACHE_VER = "phase2_1_visual_v1"
+CACHE_VER = "phase2_1_visual_v2"
 models, explainer, FEATURES_FULL = load_models(CACHE_VER)
 df_all, centroids, norm_stats, kerala_gj, sensors_map, topo_map, t_s25, t_on25, t_v22, t_shap, t_corr, t_pat, t_shifts = load_assets(CACHE_VER)
 
@@ -496,6 +496,11 @@ with tab_map:
             st.caption("Click any district on the map to zoom in and open its decision brief & SHAP explanation.")
             pick_param = alt.selection_point(name="pick_dist", fields=["district"], on="click")
             gj_feats = kerala_gj["features"]
+            state_bbox = {
+                "type": "Feature",
+                "properties": {},
+                "geometry": {"type": "Polygon", "coordinates": [[[74.7, 8.15], [77.65, 8.15], [77.65, 12.9], [74.7, 12.9], [74.7, 8.15]]]},
+            }
             state_map = (
                 alt.Chart(day_df)
                 .mark_geoshape(stroke="#FFFFFF", strokeWidth=1.2)
@@ -516,7 +521,7 @@ with tab_map:
                         ),
                         legend=alt.Legend(orient="bottom", title="72h Surge Readiness Tier"),
                     ),
-                    opacity=alt.condition(alt.datum.district == st.session_state["selected_dist"], alt.value(1.0), alt.value(0.82)),
+                    opacity=alt.condition(alt.datum.district == st.session_state["selected_dist"], alt.value(1.0), alt.value(0.80)),
                     tooltip=[
                         alt.Tooltip("district:N", title="District"),
                         alt.Tooltip("Tier:N", title="Tier"),
@@ -526,16 +531,18 @@ with tab_map:
                     ],
                 )
                 .add_params(pick_param)
-                .project(type="mercator")
-                .properties(height=470)
             )
             labels_layer = (
                 alt.Chart(day_df)
-                .mark_text(fontSize=9, fontWeight="bold", color="#111111", dy=0)
+                .mark_text(fontSize=9.5, fontWeight="bold", color="#FFFFFF", stroke="#111111", strokeWidth=0.5)
                 .encode(longitude="lon:Q", latitude="lat:Q", text="district:N")
-                .project(type="mercator")
             )
-            ev = st.altair_chart(state_map + labels_layer, width="stretch", on_select="rerun", key="kerala_state_map")
+            full_state_map = (
+                alt.layer(state_map, labels_layer)
+                .project(type="mercator", fit=state_bbox)
+                .properties(height=490)
+            )
+            ev = st.altair_chart(full_state_map, width="stretch", on_select="rerun", key="kerala_state_map")
             picked = ev.get("selection", {}).get("pick_dist", []) if isinstance(ev, dict) else []
             if picked and isinstance(picked, list) and "district" in picked[0]:
                 clicked_d = picked[0]["district"]
@@ -571,22 +578,22 @@ with tab_map:
             pts_df = pd.DataFrame(pts_list) if pts_list else pd.DataFrame(columns=["name", "kind", "lat", "lon"])
             bbox_fc = build_district_bbox_feature(sel_feat, pts_df, pad=0.14)
 
-            zoom_bg = alt.Chart(alt.Data(values=kerala_gj["features"])).mark_geoshape(fill="#ECEFF1", stroke="#B0BEC5", strokeWidth=0.8)
-            zoom_fg = alt.Chart(alt.Data(values=[sel_feat])).mark_geoshape(fill=color_d, opacity=0.45, stroke="#111111", strokeWidth=2.4)
+            zoom_bg = alt.Chart(alt.Data(values=kerala_gj["features"])).mark_geoshape(clip=True, fill="#37474F", opacity=0.35, stroke="#78909C", strokeWidth=0.8)
+            zoom_fg = alt.Chart(alt.Data(values=[sel_feat])).mark_geoshape(clip=True, fill=color_d, opacity=0.65, stroke="#FFFFFF", strokeWidth=2.5)
             layers = [zoom_bg, zoom_fg]
             if len(pts_df):
-                pins = alt.Chart(pts_df).mark_point(filled=True, size=140, stroke="#FFFFFF", strokeWidth=1.2).encode(
+                pins = alt.Chart(pts_df).mark_point(clip=True, filled=True, size=140, stroke="#FFFFFF", strokeWidth=1.5).encode(
                     longitude="lon:Q",
                     latitude="lat:Q",
                     shape=alt.Shape("kind:N", scale=alt.Scale(domain=["CWC River Gauge", "KSEB Dam"], range=["circle", "diamond"]), legend=alt.Legend(orient="bottom", title="Monitored Infrastructure")),
-                    color=alt.Color("kind:N", scale=alt.Scale(domain=["CWC River Gauge", "KSEB Dam"], range=["#0D47A1", "#6A1B9A"]), legend=None),
+                    color=alt.Color("kind:N", scale=alt.Scale(domain=["CWC River Gauge", "KSEB Dam"], range=["#42A5F5", "#CE93D8"]), legend=None),
                     tooltip=["name:N", "kind:N"],
                 )
-                pin_txt = alt.Chart(pts_df).mark_text(fontSize=9, fontWeight="bold", dy=-10, color="#111111").encode(
+                pin_txt = alt.Chart(pts_df).mark_text(clip=True, fontSize=9.5, fontWeight="bold", dy=-11, color="#FFFFFF", stroke="#111111", strokeWidth=0.5).encode(
                     longitude="lon:Q", latitude="lat:Q", text="name:N"
                 )
                 layers.extend([pins, pin_txt])
-            zoom_map = alt.layer(*layers).project(type="mercator", fit=bbox_fc).properties(height=275, title=f"Zoomed View: {sel_dist} ({len(pts_df)} sensors/dams mapped)")
+            zoom_map = alt.layer(*layers).project(type="mercator", fit=bbox_fc).properties(height=280, title=f"Zoomed View: {sel_dist} ({len(pts_df)} sensors/dams mapped)")
             st.altair_chart(zoom_map, width="stretch")
 
             with st.container(border=True):
