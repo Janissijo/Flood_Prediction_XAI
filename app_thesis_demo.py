@@ -18,6 +18,7 @@ from datetime import datetime, timedelta, timezone
 import altair as alt
 import numpy as np
 import pandas as pd
+import requests
 import shap
 import streamlit as st
 import xgboost as xgb
@@ -218,6 +219,146 @@ def fetch_live_feeds(centroids_json: str):
                 dam_live = json.load(fd)
             dam_src = "Local cached KSEB snapshot (fallback)"
     return om_res, om_err, pr_res, dam_live, dam_src, dists
+
+
+@st.cache_data(ttl=900)
+def fetch_gdacs_nio_cyclones():
+    """Fetch active North Indian Ocean tropical cyclones from GDACS (display-only awareness)."""
+    now_ist = datetime.now(timezone(timedelta(hours=5, minutes=30)))
+    checked_ist = now_ist.strftime("%Y-%m-%d %H:%M IST")
+    now_utc = datetime.now(timezone.utc)
+    s_dt = (now_utc - timedelta(days=10)).strftime("%Y-%m-%d")
+    e_dt = (now_utc + timedelta(days=2)).strftime("%Y-%m-%d")
+    url = f"https://www.gdacs.org/gdacsapi/api/events/geteventlist/SEARCH?eventlist=TC&fromDate={s_dt}&toDate={e_dt}"
+    try:
+        r = requests.get(url, headers={"User-Agent": "Mozilla/5.0"}, timeout=12)
+        if r.status_code == 204 or (r.status_code == 200 and not r.text.strip()):
+            return {"status": "none", "checked_ist": checked_ist, "storms": []}
+        if r.status_code != 200:
+            return {"status": "unavailable", "checked_ist": checked_ist, "error": f"HTTP {r.status_code}", "storms": []}
+        gj = r.json()
+    except Exception as e:
+        return {"status": "unavailable", "checked_ist": checked_ist, "error": str(e), "storms": []}
+
+    active_storms = []
+    for feat in gj.get("features", []):
+        coords = feat.get("geometry", {}).get("coordinates", [])
+        if len(coords) < 2:
+            continue
+        lon, lat = float(coords[0]), float(coords[1])
+        props = feat.get("properties", {})
+        is_cur = str(props.get("iscurrent", "")).lower() == "true"
+        # Filter strictly to active storms in the North Indian Ocean (Arabian Sea & Bay of Bengal)
+        if not is_cur or not (45.0 <= lon <= 100.0 and 0.0 <= lat <= 30.0):
+            continue
+
+        track_segments = []
+        geom_url = (props.get("url") or {}).get("geometry")
+        if geom_url:
+            try:
+                gr = requests.get(geom_url, headers={"User-Agent": "Mozilla/5.0"}, timeout=12)
+                if gr.status_code == 200 and gr.text.strip():
+                    for gfeat in gr.json().get("features", []):
+                        geom = gfeat.get("geometry", {})
+                        gtype = geom.get("type")
+                        gp = gfeat.get("properties", {})
+                        seg_kind = "Forecast Track" if str(gp.get("forecast", "")).lower() == "true" else "Observed Track"
+                        lines = []
+                        if gtype == "LineString":
+                            lines = [geom.get("coordinates", [])]
+                        elif gtype == "MultiLineString":
+                            lines = geom.get("coordinates", [])
+                        for ln_idx, line in enumerate(lines):
+                            for pt_idx, pt in enumerate(line):
+                                if len(pt) >= 2:
+                                    track_segments.append({
+                                        "storm": props.get("name", "Cyclone"),
+                                        "seg_id": f"{props.get('eventid')}_{len(track_segments)}_{ln_idx}",
+                                        "order": pt_idx,
+                                        "lon": float(pt[0]),
+                                        "lat": float(pt[1]),
+                                        "kind": seg_kind,
+                                    })
+            except Exception:
+                pass
+
+        sev = props.get("severitydata") or {}
+        active_storms.append({
+            "eventid": props.get("eventid"),
+            "name": props.get("name", "Unnamed Cyclone"),
+            "alertlevel": props.get("alertlevel", "Unknown"),
+            "severity": sev.get("severitytext") or "N/A",
+            "lat": lat,
+            "lon": lon,
+            "fromdate": str(props.get("fromdate", ""))[:16].replace("T", " "),
+            "datemodified": str(props.get("datemodified", ""))[:16].replace("T", " "),
+            "report_url": (props.get("url") or {}).get("report", ""),
+            "track_points": track_segments,
+        })
+
+    if not active_storms:
+        return {"status": "none", "checked_ist": checked_ist, "storms": []}
+    return {"status": "active", "checked_ist": checked_ist, "storms": active_storms}
+
+
+def render_gdacs_cyclone_panel(gdacs_info: dict, kerala_gj: dict):
+    """Render display-only North Indian Ocean cyclone awareness panel from GDACS."""
+    with st.container(border=True):
+        st.subheader("North Indian Ocean Cyclone Awareness (Display-Only — GDACS)", anchor=False)
+        st.caption(
+            "Informational context only from GDACS (Global Disaster Alert and Coordination System): "
+            "does not alter model features, probabilities, or district alert tiers."
+        )
+        status = gdacs_info.get("status", "unavailable")
+        checked = gdacs_info.get("checked_ist", "Unknown")
+
+        if status == "unavailable":
+            err = gdacs_info.get("error", "Feed error")
+            st.warning(f"**GDACS cyclone feed: Data unavailable** ({err}). Checked: `{checked}` | Source: GDACS (`gdacs.org`).")
+        elif status == "none":
+            st.info(f"**No active North Indian Ocean tropical cyclone** currently reported by GDACS. Checked: `{checked}` | Source: GDACS (`gdacs.org`).")
+        else:
+            storms = gdacs_info.get("storms", [])
+            pt_rows = []
+            cent_rows = []
+            for s in storms:
+                c1, c2, c3, c4 = st.columns(4)
+                c1.metric("Active Storm", s["name"], f"Alert: {s['alertlevel']}")
+                c2.metric("Current Position", f"{s['lat']:.2f} N, {s['lon']:.2f} E")
+                c3.metric("GDACS Last Updated", s["datemodified"] or "Unknown", "UTC")
+                c4.markdown(f"**Severity:** {s['severity']}\n\n**Source:** GDACS ([Official report]({s['report_url']}))")
+                cent_rows.append({"name": s["name"], "lat": s["lat"], "lon": s["lon"], "alert": s["alertlevel"]})
+                pt_rows.extend(s.get("track_points", []))
+
+            nio_center, nio_scale = mercator_center_scale(48.0, 96.0, 2.0, 26.0, 620, 280, fill_frac=0.90)
+            kl_bg = alt.Chart(alt.Data(values=kerala_gj["features"])).mark_geoshape(
+                clip=True, fill="#2E7D32", opacity=0.75, stroke="#FFFFFF", strokeWidth=1.0
+            )
+            nio_layers = [kl_bg]
+            if pt_rows:
+                df_trk = pd.DataFrame(pt_rows)
+                trk_layer = alt.Chart(df_trk).mark_line(clip=True, strokeWidth=2.5).encode(
+                    longitude="lon:Q",
+                    latitude="lat:Q",
+                    detail="seg_id:N",
+                    order="order:Q",
+                    color=alt.Color("kind:N", scale=alt.Scale(domain=["Observed Track", "Forecast Track"], range=["#FFB74D", "#EF5350"]), legend=alt.Legend(orient="bottom", title="Official GDACS Track")),
+                    strokeDash=alt.condition(alt.datum.kind == "Forecast Track", alt.value([5, 4]), alt.value([1, 0])),
+                )
+                nio_layers.append(trk_layer)
+            df_c = pd.DataFrame(cent_rows)
+            cent_layer = alt.Chart(df_c).mark_point(clip=True, filled=True, size=180, color="#FF5252", stroke="#FFFFFF", strokeWidth=1.5).encode(
+                longitude="lon:Q", latitude="lat:Q", tooltip=["name:N", "alert:N", "lat:Q", "lon:Q"]
+            )
+            cent_txt = alt.Chart(df_c).mark_text(clip=True, dy=-12, fontSize=10, fontWeight="bold", color="#FFFFFF", stroke="#111111", strokeWidth=0.5).encode(
+                longitude="lon:Q", latitude="lat:Q", text="name:N"
+            )
+            nio_layers.extend([cent_layer, cent_txt])
+            st.altair_chart(
+                alt.layer(*nio_layers).project(type="mercator", center=nio_center, scale=nio_scale).properties(height=280, title="Official GDACS North Indian Ocean Cyclone Track vs Kerala"),
+                width="stretch",
+            )
+            st.caption(f"Checked: `{checked}` | Source: GDACS (`gdacs.org`)")
 
 
 def mercator_center_scale(mnx: float, mxx: float, mny: float, mxy: float, width_px: float, height_px: float, fill_frac: float = 0.88):
@@ -522,8 +663,12 @@ with tab_map:
         c_btn1, c_btn2 = st.columns([1.0, 2.0])
         with c_btn1:
             refresh_live = st.button("Load / Refresh Live Feeds", type="primary", icon=":material/refresh:")
-        with st.spinner("Loading live Open-Meteo weather & KSEB dams..."):
+        if refresh_live:
+            fetch_live_feeds.clear()
+            fetch_gdacs_nio_cyclones.clear()
+        with st.spinner("Loading live Open-Meteo weather, KSEB dams & GDACS cyclone feed..."):
             om_res, om_err, pr_res, dam_live, dam_src, dists = fetch_live_feeds(json.dumps(centroids))
+            gdacs_info = fetch_gdacs_nio_cyclones()
             if om_res is not None:
                 day_df, fc_series = build_live_scored_frame(om_res, pr_res, dam_live, dists, norm_stats, topo_map, models, FEATURES_FULL)
                 dam_upd = dam_live.get("lastUpdate", "Unknown") if isinstance(dam_live, dict) else "Unavailable"
@@ -531,6 +676,7 @@ with tab_map:
                 sensor_banner = f"Open-Meteo OK (14d adaptive rain active: {pr_res is not None}) | KSEB Dams: {dam_src} ({dam_upd}) | CWC Rivers: Offline (Dropout Calibrated)"
             else:
                 st.error(f"Open-Meteo live feed could not be reached ({om_err}). Switch back to Historical/2025 Replay or retry.")
+        render_gdacs_cyclone_panel(gdacs_info, kerala_gj)
 
     if day_df is not None:
         day_df["Tier"] = [risk_tier(p)[0] for p in day_df["prob_y_surge_72h"]]
