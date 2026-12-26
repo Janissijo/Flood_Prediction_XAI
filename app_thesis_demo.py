@@ -402,6 +402,29 @@ def parse_num(v):
         return np.nan
 
 
+def parse_dam_age_hours(date_str: str, now_ist: datetime):
+    """Parse KSEB date string (date-only treated as 08:00 IST) and return age in hours."""
+    s = str(date_str or "").strip()
+    for fmt in ("%d.%m.%Y %H:%M", "%d.%m.%Y", "%Y-%m-%d %H:%M", "%Y-%m-%d"):
+        try:
+            parsed = datetime.strptime(s, fmt)
+            if fmt in ("%d.%m.%Y", "%Y-%m-%d"):
+                parsed = parsed.replace(hour=8, minute=0)
+            ref_dt = parsed.replace(tzinfo=timezone(timedelta(hours=5, minutes=30)))
+            return (now_ist - ref_dt).total_seconds() / 3600.0
+        except Exception:
+            continue
+    return None
+
+
+def summarize_district_dams(d_entries: list[dict]) -> tuple[list[dict], list[dict], list[dict]]:
+    """Split a district's dam entries into (flagged, confirmed_clear, unknown_or_stale)."""
+    flagged = [d for d in d_entries if d["is_flagged"]]
+    confirmed_clear = [d for d in d_entries if d["is_confirmed_clear"]]
+    unknown_or_stale = [d for d in d_entries if (not d["is_flagged"]) and (not d["is_confirmed_clear"])]
+    return flagged, confirmed_clear, unknown_or_stale
+
+
 def build_live_scored_frame(om_res, pr_res, dam_live, dists, norm_stats, topo_map, models, feats):
     now_ist = datetime.now(timezone(timedelta(hours=5, minutes=30)))
     today_iso = now_ist.strftime("%Y-%m-%d")
@@ -425,12 +448,27 @@ def build_live_scored_frame(om_res, pr_res, dam_live, dists, norm_stats, topo_ma
                 st_fc += float(dd["exp"].tail(14).sum())
     state_ratio = float(np.clip((st_act + 50.0) / (st_fc + 50.0), 0.75, 2.35)) if pr_daily_by_dist else 1.0
 
-    # Aggregate latest KSEB dam metrics per district cleanly
+    dam_upd_str = str(dam_live.get("lastUpdate", "")).strip() if isinstance(dam_live, dict) else ""
+    has_dams_list = isinstance(dam_live, dict) and isinstance(dam_live.get("dams"), list) and len(dam_live["dams"]) > 0
+    dam_age_hours = parse_dam_age_hours(dam_upd_str, now_ist) if has_dams_list else None
+    dam_meta = {
+        "available": has_dams_list,
+        "last_update": dam_upd_str if dam_upd_str else "Unavailable",
+        "age_hours": round(dam_age_hours, 1) if dam_age_hours is not None else None,
+        "is_stale": (not has_dams_list) or (dam_age_hours is None) or (dam_age_hours > 24.0),
+    }
+
+    # Aggregate latest KSEB dam metrics per district cleanly (keep model inputs unchanged)
     dam_rows = {d: [] for d in dists}
-    if dam_live and isinstance(dam_live.get("dams"), list):
+    dam_details = {d: [] for d in dists}
+    if has_dams_list:
         for dm in dam_live["dams"]:
             latest = dm.get("data", [{}])[0] if dm.get("data") else {}
             dname = dm.get("name", "")
+            phys_dist = dm.get("district", "")
+            obs_dt = str(latest.get("date", "")).strip() or "Unavailable"
+            obs_age = parse_dam_age_hours(obs_dt, now_ist)
+            obs_stale = (obs_age is None) or (obs_age > 24.0)
             frl = parse_num(dm.get("FRL"))
             rule_lvl = parse_num(dm.get("ruleLevel"))
             blue, orange, red = parse_num(dm.get("blueLevel")), parse_num(dm.get("orangeLevel")), parse_num(dm.get("redLevel"))
@@ -445,11 +483,24 @@ def build_live_scored_frame(om_res, pr_res, dam_live, dists, norm_stats, topo_ma
             inflow = parse_num(latest.get("inflow"))
             outflow = parse_num(latest.get("totalOutflow"))
             spill = parse_num(latest.get("spillwayRelease"))
+            remarks = str(latest.get("remarks", "") or "").strip()
             tier = 0
+            stage_lbl = "Unavailable"
             if pd.notna(wl):
-                if pd.notna(red) and wl >= red: tier = 3
-                elif pd.notna(orange) and wl >= orange: tier = 2
-                elif pd.notna(blue) and wl >= blue: tier = 1
+                if pd.notna(red) and wl >= red:
+                    tier, stage_lbl = 3, "Red"
+                elif pd.notna(orange) and wl >= orange:
+                    tier, stage_lbl = 2, "Orange"
+                elif pd.notna(blue) and wl >= blue:
+                    tier, stage_lbl = 1, "Blue"
+                elif pd.notna(blue):
+                    stage_lbl = "Below Blue"
+                elif pd.notna(red) or pd.notna(orange):
+                    stage_lbl = "Below Red"
+            spill_txt = f"{spill:.2f} cumecs" if pd.notna(spill) else "unavailable"
+            gate_open = (pd.notna(spill) and spill > 0.0) or ("open" in remarks.lower() and "closed" not in remarks.lower())
+            is_flagged = (stage_lbl in ("Blue", "Orange", "Red")) or gate_open
+            is_confirmed_clear = (not is_flagged) and (stage_lbl in ("Below Blue", "Below Red")) and pd.notna(spill) and (not obs_stale)
             for td in DAM_NAME_TO_DIST.get(dname, []):
                 dam_rows[td].append({
                     "spct": spct,
@@ -460,6 +511,20 @@ def build_live_scored_frame(om_res, pr_res, dam_live, dists, norm_stats, topo_ma
                     "inflow": inflow,
                     "outflow": outflow,
                     "net": (inflow - outflow) if (pd.notna(inflow) and pd.notna(outflow)) else np.nan,
+                })
+                dam_details[td].append({
+                    "name": dname,
+                    "phys_dist": phys_dist,
+                    "obs_date": obs_dt,
+                    "obs_age_hours": round(obs_age, 1) if obs_age is not None else None,
+                    "obs_stale": obs_stale,
+                    "stage": stage_lbl,
+                    "spillway": spill if pd.notna(spill) else None,
+                    "spill_txt": spill_txt,
+                    "gate_open": gate_open,
+                    "is_flagged": is_flagged,
+                    "is_confirmed_clear": is_confirmed_clear,
+                    "remarks": remarks,
                 })
 
     records = []
@@ -572,7 +637,7 @@ def build_live_scored_frame(om_res, pr_res, dam_live, dists, norm_stats, topo_ma
     except Exception:
         pass
 
-    return df_live, fc_series
+    return df_live, fc_series, dam_details, dam_meta
 
 
 def render_shap_chart(sv: np.ndarray, feats: list[str], title_txt: str):
@@ -630,6 +695,9 @@ with tab_map:
     day_df = None
     sel_date = None
     fc_series = None
+    dam_details = {}
+    dam_meta = {"available": False, "last_update": "Unavailable", "age_hours": None, "is_stale": True}
+    dam_src = "N/A"
 
     if not is_live:
         presets = {
@@ -670,10 +738,15 @@ with tab_map:
             om_res, om_err, pr_res, dam_live, dam_src, dists = fetch_live_feeds(json.dumps(centroids))
             gdacs_info = fetch_gdacs_nio_cyclones()
             if om_res is not None:
-                day_df, fc_series = build_live_scored_frame(om_res, pr_res, dam_live, dists, norm_stats, topo_map, models, FEATURES_FULL)
-                dam_upd = dam_live.get("lastUpdate", "Unknown") if isinstance(dam_live, dict) else "Unavailable"
+                day_df, fc_series, dam_details, dam_meta = build_live_scored_frame(om_res, pr_res, dam_live, dists, norm_stats, topo_map, models, FEATURES_FULL)
                 status_label = f"Live ({day_df['date'].iloc[0]})"
-                sensor_banner = f"Open-Meteo OK (14d adaptive rain active: {pr_res is not None}) | KSEB Dams: {dam_src} ({dam_upd}) | CWC Rivers: Offline (Dropout Calibrated)"
+                dam_stamp = f"{dam_meta['last_update']}" if dam_meta["available"] else "Unavailable"
+                sensor_banner = f"Open-Meteo OK (14d adaptive rain active: {pr_res is not None}) | KSEB Dams: {dam_src} (Updated: {dam_stamp}) | CWC Rivers: Offline (Dropout Calibrated)"
+                if not dam_meta["available"]:
+                    st.warning("**KSEB dam data: Unavailable** — live and fallback snapshots failed; missing dam readings are not treated as normal or zero.")
+                elif dam_meta["is_stale"] or "fallback" in dam_src.lower():
+                    age_txt = f" (~{dam_meta['age_hours']:.0f}h old)" if dam_meta["age_hours"] is not None else ""
+                    st.warning(f"**Dam data may be stale (>24 hours old):** Latest KSEB dam timestamp is `{dam_meta['last_update']}`{age_txt} ({dam_src}). Verify current reservoir status directly with KSEB.")
             else:
                 st.error(f"Open-Meteo live feed could not be reached ({om_err}). Switch back to Historical/2025 Replay or retry.")
         render_gdacs_cyclone_panel(gdacs_info, kerala_gj)
@@ -823,6 +896,39 @@ with tab_map:
                     c_g3.metric("3-Day Rain", f"{float(row_d['rain_3d_sum']):.1f} mm")
                 st.progress(float(np.clip(row_d["prob_y_surge_72h"], 0.0, 1.0)), text=f"72h River-Surge Risk Meter: {row_d['prob_72h_pct']:.1f}%")
                 st.markdown(f"**Action guidance:** {action_d}")
+                if is_live:
+                    if not dam_meta["available"]:
+                        st.warning("**KSEB dam status:** Unavailable (feed failed). Not all dams are covered; confirm directly with KSEB and Irrigation authorities.")
+                    else:
+                        d_entries = dam_details.get(sel_dist, [])
+                        flagged, confirmed_clear, unknown_or_stale = summarize_district_dams(d_entries)
+                        if not d_entries:
+                            st.caption(f"KSEB dam monitor (feed updated `{dam_meta['last_update']}`): No KSEB hydel dams mapped to {sel_dist}; only KSEB dams in the feed are covered (Irrigation/other dams are not included).")
+                        else:
+                            if flagged:
+                                items_txt = "; ".join(
+                                    f"**{d['name']}** ({d['phys_dist'] or sel_dist}: KSEB stage **{d['stage']}**, spillway `{d['spill_txt']}`, obs `{d['obs_date']}`{' — STALE >24h' if d['obs_stale'] else ''})"
+                                    for d in flagged
+                                )
+                                st.warning(
+                                    f"**KSEB Reservoir Stage / Spillway Callout (feed updated `{dam_meta['last_update']}`):** {items_txt}. "
+                                    "Water released from an upstream dam can affect downstream districts along the same river basin (e.g., Idukki releases reach Ernakulam; Pathanamthitta releases reach Alappuzha). Only KSEB dams in the feed are covered."
+                                )
+                            if unknown_or_stale:
+                                unk_txt = "; ".join(
+                                    f"**{d['name']}** (obs `{d['obs_date']}` — status unknown or stale; stage: {d['stage']}, spillway: {d['spill_txt']})"
+                                    for d in unknown_or_stale
+                                )
+                                st.warning(
+                                    f"**KSEB dams with status unknown or stale (>24h / missing):** {unk_txt}. "
+                                    "Verify current levels directly with KSEB; not all Kerala dams are covered."
+                                )
+                            if confirmed_clear:
+                                clear_names = ", ".join(sorted(set(d["name"] for d in confirmed_clear)))
+                                st.info(
+                                    f"**Confirmed clear within 24h (feed updated `{dam_meta['last_update']}`):** Tracked KSEB dams ({clear_names}) report no Blue/Orange/Red crossing or open spillway. "
+                                    "Upstream releases can still affect downstream districts, and only KSEB dams in the feed are covered."
+                                )
                 n_rwl, n_q = int(row_d.get("active_rwl_gauges", 0)), int(row_d.get("active_q_gauges", 0))
                 if n_rwl >= 1 and n_q >= 1:
                     st.caption(f"Sensor status: {n_rwl} CWC water-level + {n_q} discharge gauges active.")
@@ -830,6 +936,10 @@ with tab_map:
                     st.caption(f"Sensor status: Single gauge metric ({n_rwl} RWL, {n_q} Q) — check downstream flow locally.")
                 else:
                     st.caption("Sensor status: River gauges offline/missing today — River-Missing calibration active; verify local streams manually.")
+                st.caption(
+                    "**Official alerts:** [IMD Kerala Warnings](https://mausam.imd.gov.in/imd_latest/contents/districtwise-warning_mc.php?id=4) · "
+                    "[KSDMA](https://sdma.kerala.gov.in/) · [CWC Flood Portal](https://ffs.india-water.gov.in/)"
+                )
 
         st.divider()
         vis_left, vis_right = st.columns(2)
