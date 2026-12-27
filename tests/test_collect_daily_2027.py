@@ -30,6 +30,7 @@ class _FakeResp:
             raw = (text_body or "").encode("utf-8")
             self._json = None
             self.content = raw
+        self.text = self.content.decode("utf-8", errors="replace")
         self._stream_bytes = self.content[:truncate_bytes] if truncate_bytes is not None else self.content
 
     def __enter__(self):
@@ -636,6 +637,141 @@ class TestDailyCollector2027(unittest.TestCase):
             self.assertEqual(res_ov[0]["baseline_status"], "OVERDUE")
             self.assertIn("FULL_SYNC_OVERDUE", res_ov[0]["stale_reason"])
             self.assertIn(">10d", res_ov[0]["stale_reason"])
+
+    def test_imd_warnings_preserves_raw_colors_handles_missing_and_intraday_revisions(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            data_dir = Path(tmp) / "data"
+            cent_path = Path(tmp) / "centroids.json"
+            cent_path.write_text(json.dumps(_make_centroids(2)), encoding="utf-8")
+
+            # Use 13 districts (Wayanad omitted) on run 1 -> must NOT fabricate No Warning; flags missing_districts
+            partial_feats = [
+                {
+                    "type": "Feature",
+                    "properties": {
+                        "Obj_id": i + 1,
+                        "District": d.upper(),
+                        "Date": "2026-12-27",
+                        "UTC": 0,
+                        "Day_1": "2",
+                        "Day_2": "1",
+                        "Day_3": "1",
+                        "Day_4": "1",
+                        "Day_5": "1",
+                        "Day1_Color": 3,
+                        "Day2_Color": 4,
+                        "Day3_Color": 4,
+                        "Day4_Color": 4,
+                        "Day5_Color": 4,
+                        "Day1_text": "Heavy Rain",
+                        "Day2_text": "",
+                        "Day3_text": "",
+                        "Day4_text": "",
+                        "Day5_text": "",
+                        "updated_at": "2026-12-27T02:50:00Z",
+                    },
+                }
+                for i, d in enumerate(col.KERALA_DISTRICTS_14[:-1])  # omits Wayanad
+            ]
+
+            t1 = datetime(2026, 12, 27, 3, 40, tzinfo=timezone.utc)  # 09:10 IST
+            with patch.object(col.requests.Session, "get") as mock_get:
+                def fake_get(url, **kw):
+                    if url == col.IMD_WFS_URL:
+                        return _FakeResp(200, json_obj={"type": "FeatureCollection", "features": partial_feats})
+                    # Simulate SACHET failing cleanly without blocking IMD!
+                    return _FakeResp(503)
+
+                mock_get.side_effect = fake_get
+                with patch("time.sleep", return_value=None):
+                    res1, rc1 = col.run_collection(data_dir, centroids_path=cent_path, only_warnings=True, now_utc=t1)
+
+            self.assertEqual(rc1, 1)  # SACHET failed -> non-zero exit
+            r_imd1 = [r for r in res1 if r["source"] == "imd_district_warnings"][0]
+            r_sach1 = [r for r in res1 if r["source"] == "sachet_kerala"][0]
+            self.assertEqual(r_sach1["status"], "FAILED")
+            self.assertEqual(r_imd1["status"], "STALE")
+            self.assertEqual(r_imd1["missing_districts"], ["Wayanad"])
+            self.assertIn("never filled as No Warning", r_imd1["stale_reason"])
+            self.assertIsNotNone(r_imd1["snapshot_path"])
+
+            # Verify raw color numbers preserved untouched in saved envelope
+            with gzip.open(data_dir / r_imd1["snapshot_path"], "rt", encoding="utf-8") as fh:
+                env1 = json.load(fh)
+            self.assertEqual(len(env1["raw_response"]["features"]), 13)
+            self.assertEqual(env1["raw_response"]["features"][0]["properties"]["Day1_Color"], 3)
+            self.assertEqual(env1["missing_districts"], ["Wayanad"])
+
+            # Complete 14-district midday run + working SACHET CAP feed
+            full_feats = list(partial_feats) + [{
+                "type": "Feature",
+                "properties": {
+                    "Obj_id": 65,
+                    "District": "WAYANAD",
+                    "Date": "2026-12-27",
+                    "UTC": 6,
+                    "Day_1": "2",
+                    "Day_2": "1", "Day_3": "1", "Day_4": "1", "Day_5": "1",
+                    "Day1_Color": 2,
+                    "Day2_Color": 4, "Day3_Color": 4, "Day4_Color": 4, "Day5_Color": 4,
+                    "Day1_text": "Heavy Rain",
+                    "Day2_text": "", "Day3_text": "", "Day4_text": "", "Day5_text": "",
+                    "updated_at": "2026-12-27T08:40:00Z",
+                },
+            }]
+            cap_xml = (
+                b'<cap:alert xmlns:cap="urn:oasis:names:tc:emergency:cap:1.2">'
+                b"<cap:identifier>IN-999_6</cap:identifier><cap:sender>Kerala-SDMA</cap:sender>"
+                b"<cap:sent>2026-12-27T14:05:00+05:30</cap:sent>"
+                b"<cap:info><cap:event>Heavy Rain</cap:event></cap:info></cap:alert>"
+            )
+            sachet_all = [{
+                "identifier": 999,
+                "alert_source": "IMD Thiruvananthapuram",
+                "area_description": "Wayanad, Kozhikode in Kerala",
+                "severity_color": "orange",
+                "warning_message": "Heavy rain likely in Wayanad.",
+            }, {
+                "identifier": 111,
+                "alert_source": "IMD Chandigarh",
+                "area_description": "Punjab",
+                "severity_color": "yellow",
+                "warning_message": "Thunderstorm likely in Punjab.",
+            }]
+            rss_body = '<a href="https://sachet.ndma.gov.in/cap_public_website/FetchXMLFile?identifier=999">Alert</a>'
+
+            t2 = datetime(2026, 12, 27, 8, 40, tzinfo=timezone.utc)  # 14:10 IST
+            with patch.object(col.requests.Session, "get") as mock_get2:
+                def fake_get2(url, params=None, **kw):
+                    if url == col.IMD_WFS_URL:
+                        return _FakeResp(200, json_obj={"type": "FeatureCollection", "features": full_feats})
+                    if url == col.SACHET_ALL_ALERTS_URL:
+                        return _FakeResp(200, json_obj=sachet_all)
+                    if url == col.SACHET_KERALA_RSS_URL:
+                        return _FakeResp(200, text_body=rss_body)
+                    if url == col.SACHET_CAP_XML_URL:
+                        return _FakeResp(200, text_body=cap_xml.decode("utf-8"))
+                    raise AssertionError(f"Unexpected URL {url}")
+
+                mock_get2.side_effect = fake_get2
+                res2, rc2 = col.run_collection(data_dir, centroids_path=cent_path, only_warnings=True, now_utc=t2)
+
+                self.assertEqual(rc2, 0)
+                r_imd2 = [r for r in res2 if r["source"] == "imd_district_warnings"][0]
+                r_sach2 = [r for r in res2 if r["source"] == "sachet_kerala"][0]
+                self.assertEqual(r_imd2["status"], "OK")
+                self.assertEqual(r_imd2["missing_districts"], [])
+                self.assertEqual(r_imd2["imd_utc_codes"], [0, 6])
+                self.assertEqual(r_sach2["status"], "OK")
+                self.assertEqual(r_sach2["cap_xml_saved"], 1)
+
+                # Rerun unchanged -> no duplicate files written
+                res3, rc3 = col.run_collection(
+                    data_dir, centroids_path=cent_path, only_warnings=True, now_utc=t2 + timedelta(minutes=10),
+                )
+                self.assertEqual(rc3, 0)
+                self.assertEqual([r["status"] for r in res3], ["UNCHANGED_SKIPPED", "UNCHANGED_SKIPPED"])
+                self.assertEqual(res3[1]["cap_xml_saved"], 0)
 
 
 if __name__ == "__main__":

@@ -24,6 +24,7 @@ import os
 import re
 import sys
 import time
+import xml.etree.ElementTree as ET
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -39,6 +40,38 @@ HEADERS = {"User-Agent": "KeralaFloodCollector/1.0 (+https://github.com)"}
 KSEB_LIVE_URL = "https://raw.githubusercontent.com/amith-vp/Kerala-Dam-Water-Levels/main/live.json"
 OPEN_METEO_FORECAST_URL = "https://api.open-meteo.com/v1/forecast"
 OPEN_METEO_ARCHIVE_URL = "https://archive-api.open-meteo.com/v1/archive"
+
+IMD_WFS_URL = "https://reactjs.imd.gov.in/geoserver/ows"
+IMD_WFS_PROPERTIES = (
+    "id,ID,Obj_id,Date,UTC,District,Day_1,Day_2,Day_3,Day_4,Day_5,"
+    "Day1_Color,Day2_Color,Day3_Color,Day4_Color,Day5_Color,"
+    "Day1_text,Day2_text,Day3_text,Day4_text,Day5_text,updated_at,mc,rmc,state,sub"
+)
+IMD_WFS_KERALA_CQL = (
+    "District IN ('THIRUVANANTHAPURAM','KOLLAM','PATHANAMTHITTA','ALAPPUZHA',"
+    "'KOTTAYAM','IDUKKI','ERNAKULAM','THRISSUR','PALAKKAD','MALAPPURAM',"
+    "'KOZHIKODE','WAYANAD','KANNUR','KASARAGOD','KASARGOD')"
+)
+KERALA_DISTRICTS_14 = (
+    "Alappuzha",
+    "Ernakulam",
+    "Idukki",
+    "Kannur",
+    "Kasaragod",
+    "Kollam",
+    "Kottayam",
+    "Kozhikode",
+    "Malappuram",
+    "Palakkad",
+    "Pathanamthitta",
+    "Thiruvananthapuram",
+    "Thrissur",
+    "Wayanad",
+)
+
+SACHET_ALL_ALERTS_URL = "https://sachet.ndma.gov.in/cap_public_website/FetchAllAlertDetails"
+SACHET_KERALA_RSS_URL = "https://sachet.ndma.gov.in/cap_public_website/rss/rss_kerala.xml"
+SACHET_CAP_XML_URL = "https://sachet.ndma.gov.in/cap_public_website/FetchXMLFile"
 
 NWDP_CKAN_DATASTORE_URL = "https://nwdp.nwic.gov.in/api/3/action/datastore_search"
 
@@ -499,6 +532,347 @@ def collect_kseb_live(
     return rec
 
 
+def _norm_kerala_district(raw_name: Any) -> str:
+    s = str(raw_name or "").strip().title()
+    return "Kasaragod" if s == "Kasargod" else s
+
+
+def _parse_imd_issue_time_ist(props: dict[str, Any]) -> datetime | None:
+    upd = str(props.get("updated_at") or "").strip()
+    if upd:
+        try:
+            iso = upd[:-1] + "+00:00" if upd.endswith("Z") else upd
+            dt = datetime.fromisoformat(iso)
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=timezone.utc)
+            return dt.astimezone(IST)
+        except ValueError:
+            pass
+    dt_s = str(props.get("Date") or "").strip()
+    utc_val = props.get("UTC")
+    if dt_s:
+        try:
+            hr = int(utc_val) if utc_val is not None and str(utc_val).strip() != "" else 0
+            hr = max(0, min(23, hr))
+            dt = datetime.strptime(dt_s, "%Y-%m-%d").replace(hour=hr, tzinfo=timezone.utc)
+            return dt.astimezone(IST)
+        except (ValueError, TypeError):
+            pass
+    return None
+
+
+def _imd_warning_content_sha256(features: list[dict[str, Any]]) -> str:
+    norm_rows = []
+    for feat in features:
+        p = feat.get("properties") if isinstance(feat, dict) else {}
+        if not isinstance(p, dict):
+            continue
+        norm_rows.append((
+            _norm_kerala_district(p.get("District")),
+            p.get("Date"),
+            p.get("UTC"),
+            p.get("Day_1"), p.get("Day_2"), p.get("Day_3"), p.get("Day_4"), p.get("Day_5"),
+            p.get("Day1_Color"), p.get("Day2_Color"), p.get("Day3_Color"), p.get("Day4_Color"), p.get("Day5_Color"),
+            p.get("Day1_text"), p.get("Day2_text"), p.get("Day3_text"), p.get("Day4_text"), p.get("Day5_text"),
+            p.get("updated_at"),
+        ))
+    norm_rows.sort()
+    return hashlib.sha256(json.dumps(norm_rows, ensure_ascii=False, separators=(",", ":")).encode("utf-8")).hexdigest()
+
+
+def collect_imd_district_warnings(
+    session: requests.Session,
+    data_dir: Path,
+    now_utc: datetime,
+    run_id: str,
+    latest_hashes: dict[str, str],
+    stale_hours_imd: float = 30.0,
+) -> dict[str, Any]:
+    """Fetch IMD 5-day district warnings (raw codes/colors preserved; missing districts logged, never defaulted)."""
+    source = "imd_district_warnings"
+    now_ist = now_utc.astimezone(IST)
+    today_ist = now_ist.strftime("%Y-%m-%d")
+    params = {
+        "service": "WFS",
+        "version": "1.1.0",
+        "request": "GetFeature",
+        "typename": "imd:district_warnings_india",
+        "outputFormat": "application/json",
+        "propertyName": IMD_WFS_PROPERTIES,
+        "CQL_FILTER": IMD_WFS_KERALA_CQL,
+    }
+    rec: dict[str, Any] = {
+        "run_id": run_id,
+        "fetched_at_utc": now_utc.isoformat(),
+        "fetched_at_ist": now_ist.isoformat(),
+        "source": source,
+        "status": "FAILED",
+        "new_records": 0,
+        "min_obs_time": None,
+        "max_obs_time": None,
+        "age_hours": None,
+        "is_stale": False,
+        "stale_reason": None,
+        "missing_districts": list(KERALA_DISTRICTS_14),
+        "snapshot_path": None,
+        "error": None,
+    }
+    try:
+        resp = http_get_with_retry(session, IMD_WFS_URL, params=params, timeout=(15, 45))
+        payload = resp.json()
+        features = payload.get("features") if isinstance(payload, dict) else None
+        if not isinstance(features, list) or len(features) == 0:
+            raise ValueError("Empty or malformed IMD WFS response: missing 'features' list")
+
+        found_dists: set[str] = set()
+        issue_times: list[datetime] = []
+        raw_dates: set[str] = set()
+        raw_utcs: set[Any] = set()
+        incomplete_rows: list[str] = []
+        for feat in features:
+            p = feat.get("properties") if isinstance(feat, dict) else None
+            if not isinstance(p, dict):
+                continue
+            d_norm = _norm_kerala_district(p.get("District"))
+            if d_norm in KERALA_DISTRICTS_14:
+                found_dists.add(d_norm)
+            if p.get("Date"):
+                raw_dates.add(str(p.get("Date")))
+            if p.get("UTC") is not None:
+                raw_utcs.add(p.get("UTC"))
+            if not p.get("Date") or p.get("Day_1") in (None, "") or p.get("Day1_Color") in (None, ""):
+                incomplete_rows.append(d_norm or "unknown")
+            it = _parse_imd_issue_time_ist(p)
+            if it is not None:
+                issue_times.append(it)
+
+        missing_dists = sorted(set(KERALA_DISTRICTS_14) - found_dists)
+        rec["missing_districts"] = missing_dists
+        rec["present_districts_count"] = len(found_dists)
+        rec["imd_issue_dates"] = sorted(raw_dates)
+        rec["imd_utc_codes"] = sorted(raw_utcs, key=lambda x: str(x))
+
+        stale_reasons: list[str] = []
+        if missing_dists:
+            stale_reasons.append(
+                f"Missing {len(missing_dists)}/14 Kerala districts ({', '.join(missing_dists)}); never filled as No Warning"
+            )
+        if incomplete_rows:
+            stale_reasons.append(f"Null/empty Date or Day_1/Day1_Color rows: {', '.join(sorted(set(incomplete_rows)))}")
+
+        if issue_times:
+            min_it = min(issue_times)
+            max_it = max(issue_times)
+            age_h = max(0.0, (now_ist - max_it).total_seconds() / 3600.0)
+            rec["min_obs_time"] = min_it.strftime("%Y-%m-%dT%H:%M:%S%z")
+            rec["max_obs_time"] = max_it.strftime("%Y-%m-%dT%H:%M:%S%z")
+            rec["age_hours"] = round(age_h, 2)
+            if age_h > stale_hours_imd:
+                stale_reasons.append(
+                    f"Latest IMD issue time {rec['max_obs_time']} is {age_h:.1f}h old (>{stale_hours_imd:.0f}h)"
+                )
+        else:
+            stale_reasons.append("No parseable IMD Date/UTC/updated_at issue timestamp")
+
+        if stale_reasons:
+            rec["is_stale"] = True
+            rec["stale_reason"] = "; ".join(stale_reasons)
+
+        payload_hash = _imd_warning_content_sha256(features)
+        hash_key = f"{source}:{today_ist}"
+        if latest_hashes.get(hash_key) == payload_hash:
+            rec["status"] = "STALE_UNCHANGED" if rec["is_stale"] else "UNCHANGED_SKIPPED"
+            return rec
+
+        envelope = {
+            "run_id": run_id,
+            "fetched_at_utc": now_utc.isoformat(),
+            "fetched_at_ist": now_ist.isoformat(),
+            "source": source,
+            "note": "Raw IMD Day_1..Day_5 codes and Day1_Color..Day5_Color values preserved unmapped.",
+            "request_url": build_open_meteo_url(IMD_WFS_URL, params),
+            "imd_issue_dates": rec["imd_issue_dates"],
+            "imd_utc_codes": rec["imd_utc_codes"],
+            "min_issue_time_ist": rec["min_obs_time"],
+            "max_issue_time_ist": rec["max_obs_time"],
+            "present_districts_count": len(found_dists),
+            "missing_districts": missing_dists,
+            "incomplete_rows": sorted(set(incomplete_rows)),
+            "payload_sha256": payload_hash,
+            "raw_response": payload,
+        }
+        snap_path = unique_path(data_dir / "snapshots" / source / today_ist, f"imd_warnings_{run_id}", ".json.gz")
+        write_json_exclusive(snap_path, envelope, compress=True)
+        latest_hashes[hash_key] = payload_hash
+        rec["snapshot_path"] = str(snap_path.relative_to(data_dir)).replace("\\", "/")
+        rec["new_records"] = len(features)
+        rec["status"] = "STALE" if rec["is_stale"] else "OK"
+    except Exception as exc:
+        rec["status"] = "FAILED"
+        rec["error"] = f"{type(exc).__name__}: {exc}"
+    return rec
+
+
+def _is_kerala_sachet_item(item: dict[str, Any]) -> bool:
+    blob = " ".join([
+        str(item.get("alert_source") or ""),
+        str(item.get("area_description") or ""),
+        str(item.get("area_covered") or ""),
+    ]).lower()
+    if "kerala" in blob or "thiruvananthapuram" in blob or "lakshadweep" in blob:
+        return True
+    return any(d.lower() in blob for d in KERALA_DISTRICTS_14)
+
+
+def _extract_cap_sent_ist(xml_bytes: bytes) -> str | None:
+    try:
+        root = ET.fromstring(xml_bytes)
+        for el in root.iter():
+            if el.tag.endswith("}sent") or el.tag == "sent":
+                if el.text:
+                    return el.text.strip()
+    except Exception:
+        pass
+    return None
+
+
+def collect_sachet_kerala(
+    session: requests.Session,
+    data_dir: Path,
+    now_utc: datetime,
+    run_id: str,
+    latest_hashes: dict[str, str],
+) -> dict[str, Any]:
+    """Fetch NDMA SACHET active Kerala alerts & CAP XMLs independently from IMD."""
+    source = "sachet_kerala"
+    now_ist = now_utc.astimezone(IST)
+    today_ist = now_ist.strftime("%Y-%m-%d")
+    rec: dict[str, Any] = {
+        "run_id": run_id,
+        "fetched_at_utc": now_utc.isoformat(),
+        "fetched_at_ist": now_ist.isoformat(),
+        "source": source,
+        "status": "FAILED",
+        "new_records": 0,
+        "min_obs_time": None,
+        "max_obs_time": None,
+        "age_hours": None,
+        "is_stale": False,
+        "stale_reason": None,
+        "snapshot_path": None,
+        "cap_xml_saved": 0,
+        "error": None,
+    }
+    sub_errors: list[str] = []
+    kl_alerts: list[dict[str, Any]] = []
+    all_ok = False
+    rss_ids: list[str] = []
+    rss_ok = False
+
+    try:
+        ra = http_get_with_retry(session, SACHET_ALL_ALERTS_URL, timeout=(15, 30))
+        all_arr = ra.json()
+        if not isinstance(all_arr, list):
+            raise ValueError(f"Expected list from SACHET FetchAllAlertDetails, got {type(all_arr).__name__}")
+        kl_alerts = [it for it in all_arr if isinstance(it, dict) and _is_kerala_sachet_item(it)]
+        all_ok = True
+    except Exception as exc:
+        sub_errors.append(f"FetchAllAlertDetails: {type(exc).__name__}: {exc}")
+
+    try:
+        rr = http_get_with_retry(session, SACHET_KERALA_RSS_URL, timeout=(15, 30))
+        if not rr.text.strip():
+            raise ValueError("Empty response from SACHET rss_kerala.xml")
+        rss_ids = re.findall(r"FetchXMLFile\?identifier=(\d+)", rr.text)
+        rss_ok = True
+    except Exception as exc:
+        sub_errors.append(f"rss_kerala.xml: {type(exc).__name__}: {exc}")
+
+    if not all_ok and not rss_ok:
+        rec["status"] = "FAILED"
+        rec["error"] = " | ".join(sub_errors)
+        return rec
+
+    seen_path = data_dir / "state" / "sachet_seen_ids.json"
+    seen_data = load_json_dict(seen_path)
+    seen_ids = set(str(x) for x in seen_data.get("seen_identifiers", []))
+
+    candidate_ids: list[str] = []
+    for it in kl_alerts:
+        if it.get("identifier") is not None:
+            candidate_ids.append(str(it["identifier"]).strip())
+    candidate_ids.extend(rss_ids)
+    unique_ids = list(dict.fromkeys(cid for cid in candidate_ids if cid))
+
+    sent_times: list[str] = []
+    saved_cap_paths: list[str] = []
+    for cid in unique_ids:
+        if cid in seen_ids:
+            continue
+        try:
+            rx = http_get_with_retry(session, SACHET_CAP_XML_URL, params={"identifier": cid}, timeout=(15, 30))
+            if b"<" not in rx.content or b"alert" not in rx.content.lower():
+                raise ValueError(f"Unexpected CAP XML body for identifier={cid}")
+            sent_txt = _extract_cap_sent_ist(rx.content)
+            if sent_txt:
+                sent_times.append(sent_txt)
+            cap_path = unique_path(data_dir / "snapshots" / "sachet_cap" / today_ist, f"cap_{cid}", ".xml.gz")
+            with open(cap_path, "xb") as raw_fh:
+                with gzip.GzipFile(fileobj=raw_fh, mode="wb", mtime=0) as gz:
+                    gz.write(rx.content)
+            seen_ids.add(cid)
+            saved_cap_paths.append(str(cap_path.relative_to(data_dir)).replace("\\", "/"))
+        except Exception as exc:
+            sub_errors.append(f"FetchXMLFile({cid}): {type(exc).__name__}: {exc}")
+
+    if saved_cap_paths:
+        save_json_dict(seen_path, {"seen_identifiers": sorted(seen_ids), "updated_at_utc": now_utc.isoformat()})
+
+    saved_json = False
+    if all_ok:
+        alerts_hash = hashlib.sha256(
+            json.dumps(
+                sorted(kl_alerts, key=lambda x: str(x.get("identifier", ""))),
+                sort_keys=True,
+                ensure_ascii=False,
+                separators=(",", ":"),
+            ).encode("utf-8")
+        ).hexdigest()
+        hash_key = f"{source}:{today_ist}"
+        if latest_hashes.get(hash_key) != alerts_hash:
+            envelope = {
+                "run_id": run_id,
+                "fetched_at_utc": now_utc.isoformat(),
+                "fetched_at_ist": now_ist.isoformat(),
+                "source": source,
+                "note": "Raw active SACHET Kerala alerts preserved without severity conversion.",
+                "rss_identifiers": rss_ids,
+                "payload_sha256": alerts_hash,
+                "raw_alerts": kl_alerts,
+            }
+            snap_path = unique_path(data_dir / "snapshots" / source / today_ist, f"sachet_alerts_{run_id}", ".json.gz")
+            write_json_exclusive(snap_path, envelope, compress=True)
+            latest_hashes[hash_key] = alerts_hash
+            rec["snapshot_path"] = str(snap_path.relative_to(data_dir)).replace("\\", "/")
+            saved_json = True
+
+    if sent_times:
+        rec["min_obs_time"] = min(sent_times)
+        rec["max_obs_time"] = max(sent_times)
+    rec["cap_xml_saved"] = len(saved_cap_paths)
+    rec["cap_xml_paths"] = saved_cap_paths
+    rec["new_records"] = len(saved_cap_paths) + (len(kl_alerts) if saved_json else 0)
+
+    if sub_errors:
+        rec["status"] = "FAILED"
+        rec["error"] = " | ".join(sub_errors)
+    elif rec["new_records"] == 0:
+        rec["status"] = "UNCHANGED_SKIPPED"
+    else:
+        rec["status"] = "OK"
+    return rec
+
+
 def _fetch_nwdp_via_datastore(
     session: requests.Session,
     resource_id: str,
@@ -845,7 +1219,10 @@ def run_collection(
     include_archive: bool = True,
     skip_nwdp: bool = False,
     only_nwdp: bool = False,
+    only_warnings: bool = False,
+    include_warnings: bool = False,
     stale_hours_kseb: float = 36.0,
+    stale_hours_imd: float = 30.0,
     now_utc: datetime | None = None,
     full_nwdp: bool = False,
     nwdp_budget_sec: float | None = 1200.0,
@@ -854,18 +1231,20 @@ def run_collection(
     """Run collection steps incrementally, persisting logs and hashes after every completed source."""
     if skip_nwdp and only_nwdp:
         raise ValueError("Cannot specify both skip_nwdp=True and only_nwdp=True")
+    if only_warnings and only_nwdp:
+        raise ValueError("Cannot specify both only_warnings=True and only_nwdp=True")
 
     now_utc = now_utc or datetime.now(timezone.utc)
     run_id = now_utc.strftime("%Y%m%dT%H%M%SZ")
 
-    centroids = json.loads(centroids_path.read_text(encoding="utf-8"))
     hashes_path = data_dir / "state" / "latest_payload_hashes.json"
     latest_hashes = load_json_dict(hashes_path)
     log_path = data_dir / "logs" / "collection_runs.jsonl"
 
     results: list[dict[str, Any]] = []
     with requests.Session() as session:
-        if not only_nwdp:
+        if not only_nwdp and not only_warnings:
+            centroids = json.loads(centroids_path.read_text(encoding="utf-8"))
             rec_fc = collect_open_meteo_forecast(session, data_dir, centroids, now_utc, run_id, latest_hashes)
             append_log_record(log_path, rec_fc)
             save_json_dict(hashes_path, latest_hashes)
@@ -882,7 +1261,20 @@ def run_collection(
             save_json_dict(hashes_path, latest_hashes)
             results.append(rec_dm)
 
-        if not skip_nwdp:
+        if only_warnings or include_warnings:
+            rec_imd = collect_imd_district_warnings(
+                session, data_dir, now_utc, run_id, latest_hashes, stale_hours_imd=stale_hours_imd,
+            )
+            append_log_record(log_path, rec_imd)
+            save_json_dict(hashes_path, latest_hashes)
+            results.append(rec_imd)
+
+            rec_sach = collect_sachet_kerala(session, data_dir, now_utc, run_id, latest_hashes)
+            append_log_record(log_path, rec_sach)
+            save_json_dict(hashes_path, latest_hashes)
+            results.append(rec_sach)
+
+        if not skip_nwdp and not only_warnings:
             nwdp_start = time.monotonic()
             for src_cfg in NWDP_CWC_SOURCES:
                 if nwdp_budget_sec is not None:
@@ -933,14 +1325,19 @@ def main() -> int:
     parser.add_argument("--no-archive", action="store_true", help="Skip separate Open-Meteo archive fetch.")
     parser.add_argument("--skip-nwdp", action="store_true", help="Collect fast feeds only (Open-Meteo Forecast/Archive + KSEB).")
     parser.add_argument("--only-nwdp", action="store_true", help="Collect NWDP CWC river feeds only.")
+    parser.add_argument("--only-warnings", action="store_true", help="Collect only IMD district warnings and SACHET Kerala CAP alerts.")
+    parser.add_argument("--include-warnings", action="store_true", help="Also collect IMD warnings & SACHET CAP alerts alongside daily fast feeds.")
     parser.add_argument("--full-nwdp", action="store_true", help="Force full NWDP CSV download instead of 14-day datastore lookback.")
     parser.add_argument("--nwdp-budget-sec", type=float, default=1200.0, help="Overall NWDP time budget in seconds (<= step timeout).")
     parser.add_argument("--nwdp-source-timeout-sec", type=float, default=480.0, help="Per-source NWDP wall-clock download limit in seconds.")
     parser.add_argument("--stale-hours-kseb", type=float, default=36.0, help="Staleness cutoff for KSEB dam readings.")
+    parser.add_argument("--stale-hours-imd", type=float, default=30.0, help="Staleness cutoff for IMD warning issue time.")
     args = parser.parse_args()
 
     if args.skip_nwdp and args.only_nwdp:
         parser.error("--skip-nwdp and --only-nwdp cannot be used together.")
+    if args.only_warnings and args.only_nwdp:
+        parser.error("--only-warnings and --only-nwdp cannot be used together.")
 
     results, rc = run_collection(
         data_dir=args.data_dir,
@@ -948,7 +1345,10 @@ def main() -> int:
         include_archive=not args.no_archive,
         skip_nwdp=args.skip_nwdp,
         only_nwdp=args.only_nwdp,
+        only_warnings=args.only_warnings,
+        include_warnings=args.include_warnings,
         stale_hours_kseb=args.stale_hours_kseb,
+        stale_hours_imd=args.stale_hours_imd,
         full_nwdp=args.full_nwdp,
         nwdp_budget_sec=args.nwdp_budget_sec,
         nwdp_source_timeout_sec=args.nwdp_source_timeout_sec,

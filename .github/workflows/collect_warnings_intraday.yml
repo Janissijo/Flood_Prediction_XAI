@@ -1,0 +1,86 @@
+name: Intraday IMD & SACHET Warnings Collector
+
+on:
+  schedule:
+    # ~09:10, ~14:10, ~18:40, and ~22:40 IST (avoids exact top-of-hour UTC/IST GitHub cron spikes)
+    - cron: "40 3,8 * * *"
+    - cron: "10 13,17 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ vars.DATA_REPO || 'kerala-flood-data-2027' }}-write
+  cancel-in-progress: false
+
+jobs:
+  collect-warnings:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check required private data repo config
+        env:
+          DATA_REPO: ${{ vars.DATA_REPO }}
+          DATA_REPO_TOKEN: ${{ secrets.DATA_REPO_TOKEN }}
+        run: |
+          if [ -z "$DATA_REPO" ]; then
+            echo "::error::Set repository variable DATA_REPO (e.g. janissijo/kerala-flood-data-2027)."
+            exit 1
+          fi
+          if [ -z "$DATA_REPO_TOKEN" ]; then
+            echo "::error::Set repository secret DATA_REPO_TOKEN (fine-grained PAT with Contents Read/Write on DATA_REPO)."
+            exit 1
+          fi
+
+      - name: Checkout code repository
+        uses: actions/checkout@v4
+        with:
+          path: code_repo
+
+      - name: Checkout private data repository
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ vars.DATA_REPO }}
+          token: ${{ secrets.DATA_REPO_TOKEN }}
+          path: data_repo
+          persist-credentials: true
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install collector dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install --no-cache-dir requests pandas
+
+      - name: Collect IMD district warnings and SACHET Kerala CAP alerts
+        id: warn_collect
+        timeout-minutes: 5
+        run: |
+          rc=0
+          python code_repo/src/collect_daily_2027.py --data-dir data_repo --only-warnings || rc=$?
+          echo "warn_rc=$rc" >> "$GITHUB_OUTPUT"
+
+      - name: Commit and push warning snapshots and logs
+        if: always() && (steps.warn_collect.outcome == 'success' || steps.warn_collect.outcome == 'failure')
+        run: |
+          cd data_repo
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then
+            echo "No warning snapshot or log updates to commit."
+          else
+            git commit -m "chore(collect-warnings): IMD & SACHET snapshots ($(date -u +%Y-%m-%dT%H:%M:%SZ))"
+            for attempt in 1 2 3; do
+              git pull --rebase origin HEAD && git push && break
+              if [ "$attempt" -eq 3 ]; then exit 1; fi
+              sleep 5
+            done
+          fi
+
+      - name: Fail job if any warning feed failed
+        if: steps.warn_collect.outputs.warn_rc != '0'
+        run: |
+          echo "::error::Warning collection reported failure (warn_rc=${{ steps.warn_collect.outputs.warn_rc }}). Any successful source was still preserved in data_repo."
+          exit 1
