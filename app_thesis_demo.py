@@ -23,6 +23,8 @@ import shap
 import streamlit as st
 import xgboost as xgb
 
+from live_helpers import parse_gate_status
+
 st.set_page_config(
     page_title="Kerala Flood & DDMA Decision Console",
     page_icon=":material/flood:",
@@ -498,9 +500,10 @@ def build_live_scored_frame(om_res, pr_res, dam_live, dists, norm_stats, topo_ma
                 elif pd.notna(red) or pd.notna(orange):
                     stage_lbl = "Below Red"
             spill_txt = f"{spill:.2f} cumecs" if pd.notna(spill) else "unavailable"
-            gate_open = (pd.notna(spill) and spill > 0.0) or ("open" in remarks.lower() and "closed" not in remarks.lower())
+            gate_status = parse_gate_status(spill, remarks)
+            gate_open = gate_status == "open"
             is_flagged = (stage_lbl in ("Blue", "Orange", "Red")) or gate_open
-            is_confirmed_clear = (not is_flagged) and (stage_lbl in ("Below Blue", "Below Red")) and pd.notna(spill) and (not obs_stale)
+            is_confirmed_clear = (not is_flagged) and (stage_lbl in ("Below Blue", "Below Red")) and (gate_status == "closed") and pd.notna(spill) and (not obs_stale)
             for td in DAM_NAME_TO_DIST.get(dname, []):
                 dam_rows[td].append({
                     "spct": spct,
@@ -521,6 +524,7 @@ def build_live_scored_frame(om_res, pr_res, dam_live, dists, norm_stats, topo_ma
                     "stage": stage_lbl,
                     "spillway": spill if pd.notna(spill) else None,
                     "spill_txt": spill_txt,
+                    "gate_status": gate_status,
                     "gate_open": gate_open,
                     "is_flagged": is_flagged,
                     "is_confirmed_clear": is_confirmed_clear,
@@ -930,7 +934,7 @@ with tab_map:
                                 )
                             if unknown_or_stale:
                                 unk_txt = "; ".join(
-                                    f"**{d['name']}** (obs `{d['obs_date']}` — status unknown or stale; stage: {d['stage']}, spillway: {d['spill_txt']})"
+                                    f"**{d['name']}** (obs `{d['obs_date']}` — {'gate status unknown' if d.get('gate_status') == 'unknown' else 'status unknown or stale'}; stage: {d['stage']}, spillway: {d['spill_txt']})"
                                     for d in unknown_or_stale
                                 )
                                 st.warning(
