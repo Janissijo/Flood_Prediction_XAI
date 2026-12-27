@@ -225,3 +225,32 @@ def compute_dashboard_metrics(df_all: pd.DataFrame, t_s25: pd.DataFrame, t_on25:
         "rain24_raw": _rain_row("Lead +1d", "Raw Open-Meteo"),
         "rain24_adp": _rain_row("Lead +1d", "14d Adaptive"),
     }
+
+
+def build_live_log_snapshot(
+    df_live: pd.DataFrame,
+    dam_meta: dict,
+    now_ist: datetime,
+    platt_24h: dict,
+    platt_72h: dict,
+) -> pd.DataFrame:
+    """Build structured audit log rows recording data age and calibration parameters."""
+    base_cols = [
+        "date", "district", "prob_y_surge_24h", "prob_y_surge_72h",
+        "rain_3d_sum", "rain_3d_complete", "forecast_rain_72h",
+        "cal_forecast_rain_72h", "rain_bias_mult", "rain_null_days",
+        "dam_storage_pct_max",
+    ]
+    snap = df_live[[c for c in base_cols if c in df_live.columns]].copy()
+    snap["logged_at_ist"] = now_ist.strftime("%Y-%m-%d %H:%M")
+    snap["mode"] = "river_missing"
+    snap["dam_available"] = bool(dam_meta.get("available", False))
+    snap["dam_last_update"] = dam_meta.get("last_update", "Unavailable")
+    snap["dam_age_hours"] = dam_meta.get("age_hours")
+    snap["dam_is_stale"] = bool(dam_meta.get("is_stale", True))
+    snap["missing_feed_dams"] = ", ".join(dam_meta.get("missing_dams") or [])
+    snap["platt_24h_coef"] = float(platt_24h["coef"])
+    snap["platt_24h_intercept"] = float(platt_24h["intercept"])
+    snap["platt_72h_coef"] = float(platt_72h["coef"])
+    snap["platt_72h_intercept"] = float(platt_72h["intercept"])
+    return snap

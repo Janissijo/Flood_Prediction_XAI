@@ -12,6 +12,7 @@ if BASE not in sys.path:
     sys.path.insert(0, BASE)
 
 from live_helpers import (
+    build_live_log_snapshot,
     compute_dashboard_metrics,
     compute_live_rain_windows,
     find_missing_mapped_dams,
@@ -152,6 +153,34 @@ class TestV12DashboardKPIs(unittest.TestCase):
         self.assertAlmostEqual(float(kpi["r72_m"]["pr_auc"]), 0.3872, places=4)
         self.assertAlmostEqual(kpi["norm_rate"], 2.9557, places=2)
         self.assertAlmostEqual(kpi["crit_rate"], 71.6418, places=2)
+
+
+class TestV15AuditLogging(unittest.TestCase):
+    def test_log_snapshot_records_data_age_and_calibration(self):
+        from datetime import datetime, timedelta, timezone
+        import pandas as pd
+        df_live = pd.DataFrame([{
+            "date": "2026-12-27", "district": "Wayanad",
+            "prob_y_surge_24h": 0.02, "prob_y_surge_72h": 0.04,
+            "rain_3d_sum": 5.0, "rain_3d_complete": 4.0,
+            "forecast_rain_72h": 10.0, "cal_forecast_rain_72h": 12.5,
+            "rain_bias_mult": 1.25, "rain_null_days": 0, "dam_storage_pct_max": 69.0,
+        }])
+        dam_meta = {
+            "available": True, "last_update": "26.12.2026",
+            "age_hours": 27.5, "is_stale": True, "missing_dams": ["Chenkulam"],
+        }
+        now_ist = datetime(2026, 12, 27, 11, 30, tzinfo=timezone(timedelta(hours=5, minutes=30)))
+        snap = build_live_log_snapshot(
+            df_live, dam_meta, now_ist,
+            {"coef": 1.18, "intercept": -0.42}, {"coef": 1.26, "intercept": -0.44},
+        )
+        self.assertEqual(snap.loc[0, "dam_age_hours"], 27.5)
+        self.assertTrue(bool(snap.loc[0, "dam_is_stale"]))
+        self.assertEqual(snap.loc[0, "cal_forecast_rain_72h"], 12.5)
+        self.assertEqual(snap.loc[0, "rain_bias_mult"], 1.25)
+        self.assertEqual(snap.loc[0, "platt_72h_coef"], 1.26)
+        self.assertEqual(snap.loc[0, "missing_feed_dams"], "Chenkulam")
 
 
 if __name__ == "__main__":

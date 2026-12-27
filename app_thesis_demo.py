@@ -24,6 +24,7 @@ import streamlit as st
 import xgboost as xgb
 
 from live_helpers import (
+    build_live_log_snapshot,
     compute_dashboard_metrics,
     compute_live_rain_windows,
     find_missing_mapped_dams,
@@ -690,9 +691,13 @@ def build_live_scored_frame(om_res, pr_res, dam_live, dists, norm_stats, topo_ma
     try:
         os.makedirs(LOG_DIR, exist_ok=True)
         log_path = os.path.join(LOG_DIR, "live_predictions_log.csv")
-        snap = df_live[["date", "district", "prob_y_surge_24h", "prob_y_surge_72h", "rain_3d_sum", "forecast_rain_72h", "dam_storage_pct_max"]].copy()
-        snap["logged_at_ist"] = now_ist.strftime("%Y-%m-%d %H:%M")
-        snap["mode"] = "river_missing"
+        snap = build_live_log_snapshot(
+            df_live,
+            dam_meta,
+            now_ist,
+            models["y_surge_24h"][1]["platt_missing"],
+            models["y_surge_72h"][1]["platt_missing"],
+        )
         if os.path.exists(log_path):
             old_log = pd.read_csv(log_path)
             merged = pd.concat([old_log, snap], ignore_index=True).drop_duplicates(["date", "district"], keep="last")
