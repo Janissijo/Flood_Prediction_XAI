@@ -2,6 +2,7 @@
 
 import math
 import re
+from datetime import datetime, timedelta, timezone
 import numpy as np
 import pandas as pd
 
@@ -145,3 +146,39 @@ def compute_live_rain_windows(rains: list[float], t_idx: int) -> dict:
         "rain_3d_complete": r3_complete,
         "forecast_rain_72h": f3,
     }
+
+
+def parse_dam_date_dt(date_str: str):
+    """Parse KSEB observation date string as IST datetime (date-only -> 08:00 IST)."""
+    s = str(date_str or "").strip()
+    ist = timezone(timedelta(hours=5, minutes=30))
+    for fmt in ("%d.%m.%Y %H:%M", "%d.%m.%Y", "%Y-%m-%d %H:%M", "%Y-%m-%d"):
+        try:
+            parsed = datetime.strptime(s, fmt)
+            if fmt in ("%d.%m.%Y", "%Y-%m-%d"):
+                parsed = parsed.replace(hour=8, minute=0)
+            return parsed.replace(tzinfo=ist)
+        except ValueError:
+            continue
+    return None
+
+
+def select_latest_dam_record(rows) -> dict:
+    """Pick the newest dam entry by parsed observation date regardless of array order."""
+    if not isinstance(rows, list) or not rows:
+        return {}
+    best_dt = None
+    best_row = {}
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        dt = parse_dam_date_dt(row.get("date", ""))
+        if dt is not None and (best_dt is None or dt > best_dt):
+            best_dt = dt
+            best_row = row
+    return best_row
+
+
+def find_missing_mapped_dams(feed_dam_names: set[str], dam_name_to_dist: dict[str, list[str]]) -> list[str]:
+    """Return sorted mapped KSEB dams missing from the current live feed."""
+    return sorted(d for d in dam_name_to_dist if d not in feed_dam_names)

@@ -25,8 +25,10 @@ import xgboost as xgb
 
 from live_helpers import (
     compute_live_rain_windows,
+    find_missing_mapped_dams,
     parse_float_series,
     parse_gate_status,
+    select_latest_dam_record,
     validate_open_meteo_payload,
     validate_previous_runs_payload,
 )
@@ -474,16 +476,20 @@ def build_live_scored_frame(om_res, pr_res, dam_live, dists, norm_stats, topo_ma
         "last_update": dam_upd_str if dam_upd_str else "Unavailable",
         "age_hours": round(dam_age_hours, 1) if dam_age_hours is not None else None,
         "is_stale": (not has_dams_list) or (dam_age_hours is None) or (dam_age_hours > 24.0),
+        "missing_dams": [],
         "om_error": None,
     }
 
     # Aggregate latest KSEB dam metrics per district cleanly (keep model inputs unchanged)
     dam_rows = {d: [] for d in dists}
     dam_details = {d: [] for d in dists}
+    present_dams = set()
     if has_dams_list:
         for dm in dam_live["dams"]:
-            latest = dm.get("data", [{}])[0] if dm.get("data") else {}
+            latest = select_latest_dam_record(dm.get("data"))
             dname = dm.get("name", "")
+            if dname:
+                present_dams.add(dname)
             phys_dist = dm.get("district", "")
             obs_dt = str(latest.get("date", "")).strip() or "Unavailable"
             obs_age = parse_dam_age_hours(obs_dt, now_ist)
@@ -545,7 +551,28 @@ def build_live_scored_frame(om_res, pr_res, dam_live, dists, norm_stats, topo_ma
                     "gate_open": gate_open,
                     "is_flagged": is_flagged,
                     "is_confirmed_clear": is_confirmed_clear,
+                    "missing_from_feed": False,
                     "remarks": remarks,
+                })
+        missing_dams = find_missing_mapped_dams(present_dams, DAM_NAME_TO_DIST)
+        dam_meta["missing_dams"] = missing_dams
+        for md in missing_dams:
+            for td in DAM_NAME_TO_DIST.get(md, []):
+                dam_details[td].append({
+                    "name": md,
+                    "phys_dist": "",
+                    "obs_date": "Unavailable",
+                    "obs_age_hours": None,
+                    "obs_stale": True,
+                    "stage": "Unavailable",
+                    "spillway": None,
+                    "spill_txt": "unavailable",
+                    "gate_status": "unknown",
+                    "gate_open": False,
+                    "is_flagged": False,
+                    "is_confirmed_clear": False,
+                    "missing_from_feed": True,
+                    "remarks": "",
                 })
 
     records = []
@@ -796,6 +823,8 @@ with tab_map:
                     elif dam_meta["is_stale"] or "fallback" in dam_src.lower():
                         age_txt = f" (~{dam_meta['age_hours']:.0f}h old)" if dam_meta["age_hours"] is not None else ""
                         st.warning(f"**Dam data may be stale (>24 hours old):** Latest KSEB dam timestamp is `{dam_meta['last_update']}`{age_txt} ({dam_src}). Verify current reservoir status directly with KSEB.")
+                    if dam_meta.get("missing_dams"):
+                        st.warning(f"**Mapped KSEB dams missing from live feed:** {', '.join(dam_meta['missing_dams'])} (status unavailable — excluded from live dam clearance).")
             else:
                 st.error(f"Open-Meteo live feed could not be reached ({om_err}). Switch back to Historical/2025 Replay or retry.")
         render_gdacs_cyclone_panel(gdacs_info, kerala_gj)
@@ -1000,7 +1029,7 @@ with tab_map:
                                 )
                             if unknown_or_stale:
                                 unk_txt = "; ".join(
-                                    f"**{d['name']}** (obs `{d['obs_date']}` — {'gate status unknown' if d.get('gate_status') == 'unknown' else 'status unknown or stale'}; stage: {d['stage']}, spillway: {d['spill_txt']})"
+                                    f"**{d['name']}** ({'missing from live feed' if d.get('missing_from_feed') else 'obs `' + str(d['obs_date']) + '` — ' + ('gate status unknown' if d.get('gate_status') == 'unknown' else 'status unknown or stale')}; stage: {d['stage']}, spillway: {d['spill_txt']})"
                                     for d in unknown_or_stale
                                 )
                                 st.warning(

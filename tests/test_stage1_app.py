@@ -13,8 +13,10 @@ if BASE not in sys.path:
 
 from live_helpers import (
     compute_live_rain_windows,
+    find_missing_mapped_dams,
     parse_float_series,
     parse_gate_status,
+    select_latest_dam_record,
     validate_open_meteo_payload,
     validate_previous_runs_payload,
 )
@@ -109,6 +111,32 @@ class TestV07OpenMeteoGuards(unittest.TestCase):
         self.assertTrue(math.isnan(rw["rain_3d_complete"]))
         self.assertEqual(rw["rain_1d"], 5.0)
         self.assertEqual(rw["forecast_rain_72h"], 6.0)
+
+
+class TestV11DamSortingAndMissing(unittest.TestCase):
+    def test_select_latest_by_date_not_array_index(self):
+        # Chronological (oldest first) + corrupted date ignored cleanly
+        rows = [
+            {"date": "19.12.2026", "waterLevel": "710.0"},
+            {"date": "09.04.2.23", "waterLevel": "999.0"},
+            {"date": "26.12.2026", "waterLevel": "720.6"},
+            {"date": "22.12.2026", "waterLevel": "715.0"},
+        ]
+        latest = select_latest_dam_record(rows)
+        self.assertEqual(latest["date"], "26.12.2026")
+        self.assertEqual(latest["waterLevel"], "720.6")
+        self.assertEqual(select_latest_dam_record([{"date": "bad"}]), {})
+
+    def test_find_missing_mapped_dams_against_live_cache(self):
+        live_path = os.path.join(BASE, "Data", "dams_cache", "live.json")
+        with open(live_path, encoding="utf-8") as fh:
+            lj = json.load(fh)
+        feed_names = {d["name"] for d in lj.get("dams", [])}
+        dam_map = {
+            "Idukki": ["Idukki"], "Chenkulam": ["Idukki"], "Anathode": ["Pathanamthitta"]
+        }
+        missing = find_missing_mapped_dams(feed_names, dam_map)
+        self.assertEqual(missing, ["Chenkulam"])
 
 
 if __name__ == "__main__":
