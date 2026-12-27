@@ -880,7 +880,8 @@ with tab_map:
             st.altair_chart(zoom_map, width="stretch")
 
             with st.container(border=True):
-                st.markdown(f"### {sel_dist} — **{tier_d}**")
+                title_suffix = " — *River data unavailable: reduced accuracy*" if is_live else ""
+                st.markdown(f"### {sel_dist} — **{tier_d}**{title_suffix}")
                 c_g1, c_g2, c_g3 = st.columns(3)
                 c_g1.metric("24h Surge Risk", f"{row_d['prob_24h_pct']:.1f}%")
                 c_g2.metric("72h Surge Risk", f"{row_d['prob_72h_pct']:.1f}%")
@@ -896,6 +897,19 @@ with tab_map:
                     c_g3.metric("3-Day Rain", f"{float(row_d['rain_3d_sum']):.1f} mm")
                 st.progress(float(np.clip(row_d["prob_y_surge_72h"], 0.0, 1.0)), text=f"72h River-Surge Risk Meter: {row_d['prob_72h_pct']:.1f}%")
                 st.markdown(f"**Action guidance:** {action_d}")
+                if is_live:
+                    r3_obs = float(row_d["rain_3d_sum"])
+                    chk_72 = "ABOVE 70 mm cutoff" if r3_obs >= 70.0 else "below 70 mm cutoff"
+                    chk_24 = "ABOVE 80 mm cutoff" if r3_obs >= 80.0 else "below 80 mm cutoff"
+                    msg_2nd = (
+                        f"**Second check (pre-2025 rain rule — does not change model alert):** "
+                        f"3-day observed rain up to today is `{r3_obs:.1f} mm` "
+                        f"(72h rule `>=70 mm`: **{chk_72}**; 24h rule `>=80 mm`: **{chk_24}**)."
+                    )
+                    if r3_obs >= 70.0:
+                        st.warning(msg_2nd)
+                    else:
+                        st.caption(msg_2nd)
                 if is_live:
                     if not dam_meta["available"]:
                         st.warning("**KSEB dam status:** Unavailable (feed failed). Not all dams are covered; confirm directly with KSEB and Irrigation authorities.")
