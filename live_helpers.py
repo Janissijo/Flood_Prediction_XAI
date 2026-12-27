@@ -47,3 +47,27 @@ def parse_gate_status(spill, remarks: str) -> str:
     if has_closed:
         return "closed"
     return "unknown"
+
+
+def compute_live_rain_windows(rains: list[float], t_idx: int) -> dict:
+    """Compute model rolling rain sums (using full-day today at t_idx) and
+    the strictly complete past-3-day sum [t_idx-3 : t_idx] for the pre-2025 rain check.
+    """
+    r1 = rains[t_idx]
+    r2 = sum(rains[max(0, t_idx - 1):t_idx + 1])
+    r3 = sum(rains[max(0, t_idx - 2):t_idx + 1])
+    r7 = sum(rains[max(0, t_idx - 6):t_idx + 1])
+    r14 = sum(rains[max(0, t_idx - 13):t_idx + 1])
+    r30 = sum(rains[max(0, t_idx - 29):t_idx + 1])
+    r3_complete = sum(rains[max(0, t_idx - 3):t_idx])
+    f3 = sum(rains[t_idx + 1:t_idx + 4])
+    return {
+        "rain_1d": r1,
+        "rain_2d_sum": r2,
+        "rain_3d_sum": r3,
+        "rain_7d_sum": r7,
+        "rain_14d_sum": r14,
+        "rain_30d_sum": r30,
+        "rain_3d_complete": r3_complete,
+        "forecast_rain_72h": f3,
+    }

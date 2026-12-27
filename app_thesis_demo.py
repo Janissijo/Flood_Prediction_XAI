@@ -23,7 +23,7 @@ import shap
 import streamlit as st
 import xgboost as xgb
 
-from live_helpers import parse_gate_status
+from live_helpers import compute_live_rain_windows, parse_gate_status
 
 st.set_page_config(
     page_title="Kerala Flood & DDMA Decision Console",
@@ -539,13 +539,15 @@ def build_live_scored_frame(om_res, pr_res, dam_live, dists, norm_stats, topo_ma
         t_idx = times.index(today_iso) if today_iso in times else max(0, len(times) - 4)
         rains = [float(x or 0.0) for x in dl["precipitation_sum"]]
         et0s = [float(x if x is not None else 3.5) for x in dl["et0_fao_evapotranspiration"]]
-        r1 = rains[t_idx]
-        r2 = sum(rains[max(0, t_idx - 1):t_idx + 1])
-        r3 = sum(rains[max(0, t_idx - 2):t_idx + 1])
-        r7 = sum(rains[max(0, t_idx - 6):t_idx + 1])
-        r14 = sum(rains[max(0, t_idx - 13):t_idx + 1])
-        r30 = sum(rains[max(0, t_idx - 29):t_idx + 1])
-        f3 = sum(rains[t_idx + 1:t_idx + 4])
+        rw = compute_live_rain_windows(rains, t_idx)
+        r1 = rw["rain_1d"]
+        r2 = rw["rain_2d_sum"]
+        r3 = rw["rain_3d_sum"]
+        r7 = rw["rain_7d_sum"]
+        r14 = rw["rain_14d_sum"]
+        r30 = rw["rain_30d_sum"]
+        r3_complete = rw["rain_3d_complete"]
+        f3 = rw["forecast_rain_72h"]
         if dname in pr_daily_by_dist:
             dd_p = pr_daily_by_dist[dname].tail(14)
             d_ratio = float(np.clip((dd_p["act"].sum() + 10.0) / (dd_p["exp"].sum() + 10.0), 0.75, 2.50))
@@ -573,6 +575,7 @@ def build_live_scored_frame(om_res, pr_res, dam_live, dists, norm_stats, topo_ma
             "date": times[t_idx],
             "district": dname,
             "rain_1d": r1, "rain_2d_sum": r2, "rain_3d_sum": r3,
+            "rain_3d_complete": r3_complete,
             "rain_7d_sum": r7, "rain_14d_sum": r14, "rain_30d_sum": r30,
             "rain_burst_ratio": r3 / (r30 + 1.0),
             "rain_zscore": (r1 - ns["rain_mean"]) / ns["rain_std"],
@@ -607,8 +610,12 @@ def build_live_scored_frame(om_res, pr_res, dam_live, dists, norm_stats, topo_ma
         chart_rows = []
         for i in range(w_start, w_end):
             dt_i = times[i]
-            if i <= t_idx:
-                chart_rows.append({"date": dt_i, "rain_mm": rains[i], "series": "1. Actual Observed"})
+            if i < t_idx:
+                chart_rows.append({"date": dt_i, "rain_mm": rains[i], "series": "1. Past Complete Days (Observed)"})
+                if dt_i in exp_map:
+                    chart_rows.append({"date": dt_i, "rain_mm": float(exp_map[dt_i]), "series": "2. Expected Yesterday (Raw)"})
+            elif i == t_idx:
+                chart_rows.append({"date": dt_i, "rain_mm": rains[i], "series": "1b. Today (Observed + Forecast)"})
                 if dt_i in exp_map:
                     chart_rows.append({"date": dt_i, "rain_mm": float(exp_map[dt_i]), "series": "2. Expected Yesterday (Raw)"})
             else:
@@ -644,9 +651,15 @@ def build_live_scored_frame(om_res, pr_res, dam_live, dists, norm_stats, topo_ma
     return df_live, fc_series, dam_details, dam_meta
 
 
-def render_shap_chart(sv: np.ndarray, feats: list[str], title_txt: str):
+def render_shap_chart(sv: np.ndarray, feats: list[str], title_txt: str, live_mode: bool = False):
+    labels = dict(PLAIN_LABELS)
+    if live_mode:
+        labels["rain_1d"] = "Today rainfall (observed + forecast)"
+        labels["rain_2d_sum"] = "2-day rain burst (incl. today obs + forecast)"
+        labels["rain_3d_sum"] = "3-day heavy burst rain (incl. today obs + forecast)"
+        labels["water_balance_1d"] = "Today water excess (obs + forecast Rain - ET0)"
     df_sh = pd.DataFrame({
-        "Factor": [PLAIN_LABELS.get(f, f) for f in feats],
+        "Factor": [labels.get(f, f) for f in feats],
         "SHAP impact": sv,
     })
     df_sh = df_sh.assign(abs_v=df_sh["SHAP impact"].abs()).sort_values("abs_v", ascending=False).head(8)
@@ -902,15 +915,17 @@ with tab_map:
                 st.progress(float(np.clip(row_d["prob_y_surge_72h"], 0.0, 1.0)), text=f"72h River-Surge Risk Meter: {row_d['prob_72h_pct']:.1f}%")
                 st.markdown(f"**Action guidance:** {action_d}")
                 if is_live:
-                    r3_obs = float(row_d["rain_3d_sum"])
-                    chk_72 = "ABOVE 70 mm cutoff" if r3_obs >= 70.0 else "below 70 mm cutoff"
-                    chk_24 = "ABOVE 80 mm cutoff" if r3_obs >= 80.0 else "below 80 mm cutoff"
+                    r3_complete = float(row_d["rain_3d_complete"])
+                    r1_full = float(row_d["rain_1d"])
+                    chk_72 = "ABOVE 70 mm cutoff" if r3_complete >= 70.0 else "below 70 mm cutoff"
+                    chk_24 = "ABOVE 80 mm cutoff" if r3_complete >= 80.0 else "below 80 mm cutoff"
                     msg_2nd = (
                         f"**Second check (pre-2025 rain rule — does not change model alert):** "
-                        f"3-day observed rain up to today is `{r3_obs:.1f} mm` "
-                        f"(72h rule `>=70 mm`: **{chk_72}**; 24h rule `>=80 mm`: **{chk_24}**)."
+                        f"Last 3 complete days' observed rain is `{r3_complete:.1f} mm` "
+                        f"(72h rule `>=70 mm`: **{chk_72}**; 24h rule `>=80 mm`: **{chk_24}**). "
+                        f"Today's full-day rain (observed + forecast, used by model): `{r1_full:.1f} mm`."
                     )
-                    if r3_obs >= 70.0:
+                    if r3_complete >= 70.0:
                         st.warning(msg_2nd)
                     else:
                         st.caption(msg_2nd)
@@ -964,7 +979,7 @@ with tab_map:
         with vis_left:
             X_sel = pd.DataFrame([row_d])[FEATURES_FULL].astype(float)
             sv_d = explainer.shap_values(X_sel)[0]
-            render_shap_chart(sv_d, FEATURES_FULL, f"Why {sel_dist} has {row_d['prob_72h_pct']:.1f}% risk today (SHAP)")
+            render_shap_chart(sv_d, FEATURES_FULL, f"Why {sel_dist} has {row_d['prob_72h_pct']:.1f}% risk today (SHAP)", live_mode=is_live)
         with vis_right:
             if not is_live:
                 d_obj = pd.to_datetime(sel_date)
@@ -994,13 +1009,13 @@ with tab_map:
                     color=alt.Color(
                         "series:N",
                         scale=alt.Scale(
-                            domain=["1. Actual Observed", "2. Expected Yesterday (Raw)", "3. Raw Forecast (+72h)", "4. Calibrated Expected (+72h)"],
-                            range=["#1565C0", "#90A4AE", "#FFB74D", "#C62828"],
+                            domain=["1. Past Complete Days (Observed)", "1b. Today (Observed + Forecast)", "2. Expected Yesterday (Raw)", "3. Raw Forecast (+72h)", "4. Calibrated Expected (+72h)"],
+                            range=["#1565C0", "#00897B", "#90A4AE", "#FFB74D", "#C62828"],
                         ),
                         legend=alt.Legend(orient="top", title=""),
                     ),
                     tooltip=["date", "series", alt.Tooltip("rain_mm:Q", format=".1f")],
-                ).properties(height=280, title=f"{sel_dist}: Past Expected vs Actual + Next-72h Calibrated Rain")
+                ).properties(height=280, title=f"{sel_dist}: Past Observed, Today (Obs + Fcst) & Next-72h Rain")
                 st.altair_chart(fc_chart, width="stretch")
 
         st.subheader("All 14 districts visual risk ranking", anchor=False)

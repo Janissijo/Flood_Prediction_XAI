@@ -10,7 +10,7 @@ BASE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if BASE not in sys.path:
     sys.path.insert(0, BASE)
 
-from live_helpers import parse_gate_status
+from live_helpers import compute_live_rain_windows, parse_gate_status
 
 
 class TestV01GateRemarks(unittest.TestCase):
@@ -48,6 +48,19 @@ class TestV01GateRemarks(unittest.TestCase):
             self.assertIn(status, ("open", "closed", "unknown"))
             if "opened" in rem.lower():
                 self.assertEqual(status, "open", f"Expected 'open' for remark: {rem}")
+
+
+class TestV02RainWindows(unittest.TestCase):
+    def test_rain_rule_uses_last_3_complete_days_without_cutting_today(self):
+        # Days: [d-3=20, d-2=25, d-1=15, today=50 (obs+fc), +1=10, +2=20, +3=30]
+        rains = [20.0, 25.0, 15.0, 50.0, 10.0, 20.0, 30.0]
+        rw = compute_live_rain_windows(rains, t_idx=3)
+        # Model still receives full-day today and 3-day rolling including today
+        self.assertEqual(rw["rain_1d"], 50.0)
+        self.assertEqual(rw["rain_3d_sum"], 25.0 + 15.0 + 50.0)
+        # Rain-rule second check uses strictly the 3 complete days before today: 20 + 25 + 15 = 60 (< 70mm!)
+        self.assertEqual(rw["rain_3d_complete"], 60.0)
+        self.assertEqual(rw["forecast_rain_72h"], 60.0)
 
 
 if __name__ == "__main__":
