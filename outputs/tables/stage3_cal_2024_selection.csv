@@ -1,0 +1,5 @@
+target,branch,cal_pos,cal_events,AP_2024_no_dams,AP_2024_with_dams,delta_with_dams,keep_dams
+y_surge_24h,with_river,256,84,0.7796,0.7781,-0.0015,False
+y_surge_24h,no_river,256,84,0.5857,0.6421,0.0565,True
+y_surge_72h,with_river,413,64,0.702,0.7025,0.0006,False
+y_surge_72h,no_river,413,64,0.5687,0.5956,0.0269,True
