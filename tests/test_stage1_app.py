@@ -12,6 +12,7 @@ if BASE not in sys.path:
     sys.path.insert(0, BASE)
 
 from live_helpers import (
+    apply_missing_rain_risk_guard,
     build_live_log_snapshot,
     check_headroom_verified,
     compute_dashboard_metrics,
@@ -206,6 +207,31 @@ class TestV08HeadroomVerification(unittest.TestCase):
         )
         self.assertTrue(ok_idk)
         self.assertIsNone(note_idk)
+
+    def test_missing_rain_guard_clears_scores(self):
+        import pandas as pd
+        df = pd.DataFrame([
+            {
+                "district": "Idukki",
+                "rain_1d": 10.0, "rain_2d_sum": 15.0, "rain_3d_sum": 20.0,
+                "rain_7d_sum": 40.0, "rain_14d_sum": 80.0, "rain_30d_sum": 150.0,
+                "rain_burst_ratio": 0.13, "rain_zscore": 0.2, "water_balance_1d": 6.5,
+                "prob_y_surge_24h": 0.12, "prob_y_surge_72h": 0.24,
+            },
+            {
+                "district": "Wayanad",
+                "rain_1d": float("nan"), "rain_2d_sum": float("nan"), "rain_3d_sum": float("nan"),
+                "rain_7d_sum": 40.0, "rain_14d_sum": 80.0, "rain_30d_sum": 150.0,
+                "rain_burst_ratio": float("nan"), "rain_zscore": float("nan"), "water_balance_1d": float("nan"),
+                "prob_y_surge_24h": 0.05, "prob_y_surge_72h": 0.08,
+            },
+        ])
+        out = apply_missing_rain_risk_guard(df)
+        self.assertAlmostEqual(out.loc[0, "prob_y_surge_72h"], 0.24)
+        self.assertTrue(bool(out.loc[0, "risk_available"]))
+        self.assertTrue(math.isnan(out.loc[1, "prob_y_surge_24h"]))
+        self.assertTrue(math.isnan(out.loc[1, "prob_y_surge_72h"]))
+        self.assertFalse(bool(out.loc[1, "risk_available"]))
 
 
 if __name__ == "__main__":

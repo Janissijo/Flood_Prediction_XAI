@@ -11,6 +11,12 @@ _LEGEND_SPLIT_RE = re.compile(
     re.IGNORECASE,
 )
 
+MODEL_RAIN_COLS = [
+    "rain_1d", "rain_2d_sum", "rain_3d_sum",
+    "rain_7d_sum", "rain_14d_sum", "rain_30d_sum",
+    "rain_burst_ratio", "rain_zscore", "water_balance_1d",
+]
+
 
 def parse_gate_status(spill, remarks: str) -> str:
     """Classify KSEB dam gate status as 'open', 'closed', or 'unknown'.
@@ -253,7 +259,21 @@ def build_live_log_snapshot(
     snap["platt_24h_intercept"] = float(platt_24h["intercept"])
     snap["platt_72h_coef"] = float(platt_72h["coef"])
     snap["platt_72h_intercept"] = float(platt_72h["intercept"])
+    snap["risk_available"] = df_live["prob_y_surge_72h"].notna().values if "prob_y_surge_72h" in df_live.columns else True
     return snap
+
+
+def apply_missing_rain_risk_guard(df_live: pd.DataFrame) -> pd.DataFrame:
+    """Clear model probabilities to NaN whenever any required model rainfall input is NaN."""
+    out = df_live.copy()
+    req_cols = [c for c in MODEL_RAIN_COLS if c in out.columns]
+    if req_cols:
+        missing_mask = out[req_cols].isna().any(axis=1)
+        out.loc[missing_mask, ["prob_y_surge_24h", "prob_y_surge_72h"]] = float("nan")
+        out["risk_available"] = ~missing_mask
+    else:
+        out["risk_available"] = True
+    return out
 
 
 def check_headroom_verified(frl, blue, orange, red, rule_lvl) -> tuple[bool, str | None]:

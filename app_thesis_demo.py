@@ -24,6 +24,7 @@ import streamlit as st
 import xgboost as xgb
 
 from live_helpers import (
+    apply_missing_rain_risk_guard,
     build_live_log_snapshot,
     check_headroom_verified,
     compute_dashboard_metrics,
@@ -48,7 +49,7 @@ DATA_DIR = os.path.join(BASE_DIR, "Data")
 MOD_DIR = os.path.join(BASE_DIR, "outputs", "models")
 TBL_DIR = os.path.join(BASE_DIR, "outputs", "tables")
 FIG_DIR = os.path.join(BASE_DIR, "outputs", "figures")
-LOG_DIR = os.path.join(BASE_DIR, "logs")
+LOG_DIR = os.environ.get("FLOOD_LOG_DIR") or os.path.join(BASE_DIR, "logs")
 
 FEAT_RIVERS = [
     "river_rwl_z_max", "river_rwl_z_mean", "river_q_z_max", "river_q_z_mean",
@@ -94,6 +95,7 @@ TIER_COLORS = {
     "ALERT": "#EF6C00",
     "WATCH": "#F9A825",
     "NORMAL": "#2E7D32",
+    "Risk unavailable": "#78909C",
 }
 
 DAM_NAME_TO_DIST = {
@@ -111,6 +113,8 @@ DAM_NAME_TO_DIST = {
 
 
 def risk_tier(prob: float) -> tuple[str, str, str]:
+    if pd.isna(prob):
+        return ("Risk unavailable", "Risk unavailable: missing required rainfall inputs — verify local gauges and official IMD/KSDMA bulletins directly.", "#78909C")
     if prob >= 0.60:
         return ("CRITICAL", "High river-surge readiness: verify gauges & ground conditions, follow official IMD/KSDMA alerts.", "#C62828")
     if prob >= 0.35:
@@ -692,6 +696,7 @@ def build_live_scored_frame(om_res, pr_res, dam_live, dists, norm_stats, topo_ma
         raw_p = clf.predict_proba(X_live)[:, 1]
         pm = cal_info["platt_missing"]
         df_live[f"prob_{key}"] = apply_platt(raw_p, pm["coef"], pm["intercept"])
+    df_live = apply_missing_rain_risk_guard(df_live)
 
     # Safe local prediction audit log
     try:
@@ -846,21 +851,31 @@ with tab_map:
         day_df["Tier"] = [risk_tier(p)[0] for p in day_df["prob_y_surge_72h"]]
         day_df["prob_72h_pct"] = (day_df["prob_y_surge_72h"] * 100).round(1)
         day_df["prob_24h_pct"] = (day_df["prob_y_surge_24h"] * 100).round(1)
+        day_df["prob_72h_str"] = [f"{v:.1f}%" if pd.notna(v) else "Unavailable" for v in day_df["prob_72h_pct"]]
+        day_df["prob_24h_str"] = [f"{v:.1f}%" if pd.notna(v) else "Unavailable" for v in day_df["prob_24h_pct"]]
+        day_df["rain_3d_str"] = [f"{v:.1f} mm" if pd.notna(v) else "Unavailable" for v in day_df["rain_3d_sum"]]
         day_df["lat"] = day_df["district"].map(lambda d: centroids[d]["lat"])
         day_df["lon"] = day_df["district"].map(lambda d: centroids[d]["lon"])
-        day_df = day_df.sort_values("prob_y_surge_72h", ascending=False).reset_index(drop=True)
+        day_df = day_df.sort_values("prob_y_surge_72h", ascending=False, na_position="last").reset_index(drop=True)
 
         n_crit = int((day_df["Tier"] == "CRITICAL").sum())
         n_alert = int((day_df["Tier"] == "ALERT").sum())
         n_watch = int((day_df["Tier"] == "WATCH").sum())
-        top_dist = str(day_df.iloc[0]["district"])
+        n_unavail = int((day_df["Tier"] == "Risk unavailable").sum())
+        valid_ranked = day_df[day_df["prob_y_surge_72h"].notna()]
+        top_dist = str(valid_ranked.iloc[0]["district"]) if len(valid_ranked) else str(day_df.iloc[0]["district"])
 
         with st.container(horizontal=True):
             st.metric("Feed / Partition", status_label)
             st.metric("Critical (>=60%)", f"{n_crit} / 14")
             st.metric("Alert (35–59%)", f"{n_alert} / 14")
             st.metric("Watch (15–34%)", f"{n_watch} / 14")
-            st.metric("Highest 72h Risk", top_dist, f"{day_df.iloc[0]['prob_72h_pct']:.1f}%")
+            if n_unavail > 0:
+                st.metric("Risk Unavailable", f"{n_unavail} / 14")
+            if len(valid_ranked):
+                st.metric("Highest 72h Risk", top_dist, f"{valid_ranked.iloc[0]['prob_72h_pct']:.1f}%")
+            else:
+                st.metric("Highest 72h Risk", "Unavailable", "Missing rain inputs")
         st.caption(f"Data health: {sensor_banner}")
 
         # Sync selection between dropdown and clickable Kerala district polygon map
@@ -890,8 +905,8 @@ with tab_map:
                     color=alt.Color(
                         "Tier:N",
                         scale=alt.Scale(
-                            domain=["CRITICAL", "ALERT", "WATCH", "NORMAL"],
-                            range=["#C62828", "#EF6C00", "#F9A825", "#2E7D32"],
+                            domain=["CRITICAL", "ALERT", "WATCH", "NORMAL", "Risk unavailable"],
+                            range=["#C62828", "#EF6C00", "#F9A825", "#2E7D32", "#78909C"],
                         ),
                         legend=alt.Legend(orient="bottom", title="72h Surge Readiness Tier"),
                     ),
@@ -899,9 +914,9 @@ with tab_map:
                     tooltip=[
                         alt.Tooltip("district:N", title="District"),
                         alt.Tooltip("Tier:N", title="Tier"),
-                        alt.Tooltip("prob_72h_pct:Q", title="72h Surge Prob %"),
-                        alt.Tooltip("prob_24h_pct:Q", title="24h Surge Prob %"),
-                        alt.Tooltip("rain_3d_sum:Q", title="3d Rain (mm)", format=".1f"),
+                        alt.Tooltip("prob_72h_str:N", title="72h Surge Prob"),
+                        alt.Tooltip("prob_24h_str:N", title="24h Surge Prob"),
+                        alt.Tooltip("rain_3d_str:N", title="3d Rain"),
                     ],
                 )
                 .add_params(pick_param)
@@ -974,8 +989,9 @@ with tab_map:
                 title_suffix = " — *River data unavailable: reduced accuracy*" if is_live else ""
                 st.markdown(f"### {sel_dist} — **{tier_d}**{title_suffix}")
                 c_g1, c_g2, c_g3 = st.columns(3)
-                c_g1.metric("24h Surge Risk", f"{row_d['prob_24h_pct']:.1f}%")
-                c_g2.metric("72h Surge Risk", f"{row_d['prob_72h_pct']:.1f}%")
+                risk_ok_d = pd.notna(row_d["prob_y_surge_72h"]) and pd.notna(row_d["prob_y_surge_24h"])
+                c_g1.metric("24h Surge Risk", f"{row_d['prob_24h_pct']:.1f}%" if risk_ok_d else "Unavailable")
+                c_g2.metric("72h Surge Risk", f"{row_d['prob_72h_pct']:.1f}%" if risk_ok_d else "Unavailable")
                 if is_live:
                     cal_f3 = row_d.get("cal_forecast_rain_72h", np.nan)
                     raw_f3 = row_d.get("forecast_rain_72h", np.nan)
@@ -996,7 +1012,10 @@ with tab_map:
                     c_g3.metric("3-Day Rain", f"{float(row_d['rain_3d_sum']):.1f} mm")
                 else:
                     c_g3.metric("3-Day Rain", "Unavailable")
-                st.progress(float(np.clip(row_d["prob_y_surge_72h"], 0.0, 1.0)), text=f"72h River-Surge Risk Meter: {row_d['prob_72h_pct']:.1f}%")
+                if risk_ok_d:
+                    st.progress(float(np.clip(row_d["prob_y_surge_72h"], 0.0, 1.0)), text=f"72h River-Surge Risk Meter: {row_d['prob_72h_pct']:.1f}%")
+                else:
+                    st.warning("**72h River-Surge Risk: Risk unavailable** — missing required rainfall inputs (no score or alert tier computed).")
                 st.markdown(f"**Action guidance:** {action_d}")
                 if is_live:
                     r3_complete = row_d.get("rain_3d_complete", np.nan)
@@ -1074,9 +1093,12 @@ with tab_map:
         st.divider()
         vis_left, vis_right = st.columns(2)
         with vis_left:
-            X_sel = pd.DataFrame([row_d])[FEATURES_FULL].astype(float)
-            sv_d = explainer.shap_values(X_sel)[0]
-            render_shap_chart(sv_d, FEATURES_FULL, f"Why {sel_dist} has {row_d['prob_72h_pct']:.1f}% risk today (SHAP)", live_mode=is_live)
+            if pd.notna(row_d["prob_y_surge_72h"]):
+                X_sel = pd.DataFrame([row_d])[FEATURES_FULL].astype(float)
+                sv_d = explainer.shap_values(X_sel)[0]
+                render_shap_chart(sv_d, FEATURES_FULL, f"Why {sel_dist} has {row_d['prob_72h_pct']:.1f}% risk today (SHAP)", live_mode=is_live)
+            else:
+                st.info(f"SHAP explanation unavailable for {sel_dist}: **risk unavailable** due to missing rainfall inputs.")
         with vis_right:
             if not is_live:
                 d_obj = pd.to_datetime(sel_date)
@@ -1116,17 +1138,24 @@ with tab_map:
                 st.altair_chart(fc_chart, width="stretch")
 
         st.subheader("All 14 districts visual risk ranking", anchor=False)
-        rank_chart = alt.Chart(day_df).mark_bar(cornerRadiusEnd=3).encode(
-            y=alt.Y("district:N", sort="-x", title=""),
-            x=alt.X("prob_72h_pct:Q", title="72h River Surge Probability (%)", scale=alt.Scale(domain=[0, 100])),
-            color=alt.Color(
-                "Tier:N",
-                scale=alt.Scale(domain=["CRITICAL", "ALERT", "WATCH", "NORMAL"], range=["#C62828", "#EF6C00", "#F9A825", "#2E7D32"]),
-                legend=None,
-            ),
-            tooltip=["district", "Tier", alt.Tooltip("prob_72h_pct:Q", title="72h %"), alt.Tooltip("rain_3d_sum:Q", title="3d Rain (mm)", format=".1f")],
-        ).properties(height=320)
-        st.altair_chart(rank_chart, width="stretch")
+        rank_df = day_df[day_df["prob_y_surge_72h"].notna()].copy()
+        if len(rank_df):
+            rank_chart = alt.Chart(rank_df).mark_bar(cornerRadiusEnd=3).encode(
+                y=alt.Y("district:N", sort="-x", title=""),
+                x=alt.X("prob_72h_pct:Q", title="72h River Surge Probability (%)", scale=alt.Scale(domain=[0, 100])),
+                color=alt.Color(
+                    "Tier:N",
+                    scale=alt.Scale(domain=["CRITICAL", "ALERT", "WATCH", "NORMAL"], range=["#C62828", "#EF6C00", "#F9A825", "#2E7D32"]),
+                    legend=None,
+                ),
+                tooltip=["district", "Tier", alt.Tooltip("prob_72h_pct:Q", title="72h %"), alt.Tooltip("rain_3d_sum:Q", title="3d Rain (mm)", format=".1f")],
+            ).properties(height=320)
+            st.altair_chart(rank_chart, width="stretch")
+            unavail_dists = day_df.loc[day_df["prob_y_surge_72h"].isna(), "district"].tolist()
+            if unavail_dists:
+                st.caption(f"Risk unavailable (excluded from score ranking): {', '.join(unavail_dists)}")
+        else:
+            st.info("All 14 districts: **risk unavailable** due to missing rainfall inputs (no score bars rendered).")
 
         with st.expander("View numeric district table"):
             cols_show = ["district", "Tier", "prob_72h_pct", "prob_24h_pct", "rain_3d_sum", "rain_30d_sum", "dam_storage_pct_max", "dam_inflow_max"]
@@ -1134,7 +1163,11 @@ with tab_map:
                 cols_show.extend(["river_rwl_z_max", "river_q_z_max"])
             else:
                 cols_show.extend(["rain_3d_complete", "cal_forecast_rain_72h", "forecast_rain_72h", "rain_bias_mult"])
-            st.dataframe(day_df[cols_show].round(2), hide_index=True, width="stretch")
+            tbl_df = day_df[cols_show].round(2).copy()
+            for num_col in tbl_df.columns:
+                if num_col not in ("district", "Tier") and tbl_df[num_col].isna().any():
+                    tbl_df[num_col] = [f"{v:.2f}" if pd.notna(v) else "Unavailable" for v in tbl_df[num_col]]
+            st.dataframe(tbl_df, hide_index=True, width="stretch")
 
 # =====================================================================
 # TAB 2: VISUAL PATTERNS & GLOBAL SHAP
