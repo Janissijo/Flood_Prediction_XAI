@@ -1081,7 +1081,7 @@ with tab_map:
                 else:
                     st.caption("Sensor status: River gauges offline/missing today — River-Missing calibration active; verify local streams manually.")
                 st.caption(
-                    "**Official alerts:** [IMD Kerala Warnings](https://mausam.imd.gov.in/imd_latest/contents/districtwise-warning_mc.php?id=4) · "
+                    "**Official alerts:** [IMD District Warnings](https://mausam.imd.gov.in/responsive/districtWiseWarningGIS.php) · "
                     "[KSDMA](https://sdma.kerala.gov.in/) · [CWC Flood Portal](https://ffs.india-water.gov.in/)"
                 )
 
