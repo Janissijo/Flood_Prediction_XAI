@@ -53,8 +53,32 @@ jobs:
           python -m pip install --upgrade pip
           pip install --no-cache-dir requests pandas
 
-      - name: Run daily immutable snapshot collector
-        id: collect
+      - name: Phase 1 - Collect fast feeds (Open-Meteo Forecast/Archive + KSEB)
+        id: fast_collect
+        timeout-minutes: 5
+        run: |
+          rc=0
+          python code_repo/src/collect_daily_2027.py --data-dir data_repo --skip-nwdp || rc=$?
+          echo "fast_rc=$rc" >> "$GITHUB_OUTPUT"
+
+      - name: Phase 1 - Commit and push fast snapshots before NWDP starts
+        if: always() && (steps.fast_collect.outcome == 'success' || steps.fast_collect.outcome == 'failure')
+        run: |
+          cd data_repo
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then
+            echo "No fast-phase snapshot or log updates to commit."
+          else
+            git commit -m "chore(collect-fast): forecast, archive, KSEB snapshots ($(date -u +%Y-%m-%dT%H:%M:%SZ))"
+            git push
+          fi
+
+      - name: Phase 2 - Collect NWDP CWC river data (bounded shorter than job timeout)
+        id: nwdp_collect
+        timeout-minutes: 25
+        continue-on-error: true
         env:
           FORCE_FULL_NWDP: ${{ github.event_name == 'workflow_dispatch' && inputs.full_nwdp == true && 'true' || 'false' }}
         run: |
@@ -63,24 +87,25 @@ jobs:
             extra="--full-nwdp"
           fi
           rc=0
-          python code_repo/src/collect_daily_2027.py --data-dir data_repo $extra || rc=$?
-          echo "collect_rc=$rc" >> "$GITHUB_OUTPUT"
+          python code_repo/src/collect_daily_2027.py --data-dir data_repo --only-nwdp --nwdp-budget-sec 1200 --nwdp-source-timeout-sec 480 $extra || rc=$?
+          echo "nwdp_rc=$rc" >> "$GITHUB_OUTPUT"
 
-      - name: Commit and push new snapshots/logs to private data repo
+      - name: Phase 2 - Commit and push completed NWDP snapshots and logs
+        if: always() && steps.nwdp_collect.outcome != 'skipped'
         run: |
           cd data_repo
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add -A
           if git diff --cached --quiet; then
-            echo "No new snapshots or log updates to commit."
+            echo "No NWDP snapshot or log updates to commit."
           else
-            git commit -m "chore(collect): daily snapshots & run log ($(date -u +%Y-%m-%dT%H:%M:%SZ))"
+            git commit -m "chore(collect-nwdp): NWDP river deltas & run log ($(date -u +%Y-%m-%dT%H:%M:%SZ))"
             git push
           fi
 
-      - name: Fail job if any collector source reported FAILED
-        if: steps.collect.outputs.collect_rc != '0'
+      - name: Fail job if either collection phase reported failure or timed out
+        if: steps.fast_collect.outputs.fast_rc != '0' || steps.nwdp_collect.outcome != 'success' || steps.nwdp_collect.outputs.nwdp_rc != '0'
         run: |
-          echo "::error::One or more feeds failed during daily collection (see logs/collection_runs.jsonl in private data repo)."
+          echo "::error::Collection reported failure or timeout (fast_rc=${{ steps.fast_collect.outputs.fast_rc }}, nwdp_outcome=${{ steps.nwdp_collect.outcome }}, nwdp_rc=${{ steps.nwdp_collect.outputs.nwdp_rc }}). Fast snapshots and completed NWDP sources were still preserved in data_repo."
           exit 1

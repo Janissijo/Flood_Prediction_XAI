@@ -544,11 +544,16 @@ def _fetch_nwdp_via_datastore(
     return pd.DataFrame(list(records_by_id.values()))
 
 
-def _fetch_nwdp_via_csv_stream(session: requests.Session, url: str) -> pd.DataFrame:
-    """Stream full NWDP CSV to temp file, verify Content-Length if supplied, and filter strictly to Kerala."""
+def _fetch_nwdp_via_csv_stream(
+    session: requests.Session,
+    url: str,
+    max_wall_sec: float | None = None,
+) -> pd.DataFrame:
+    """Stream full NWDP CSV to temp file, enforcing Content-Length and wall-clock deadline, then filter to Kerala."""
     import tempfile
     last_exc: Exception | None = None
     tmp_csv_path: Path | None = None
+    start_mono = time.monotonic()
     for attempt in range(2):
         try:
             with session.get(url, headers=HEADERS, timeout=(20, 300), stream=True) as resp:
@@ -559,6 +564,8 @@ def _fetch_nwdp_via_csv_stream(session: requests.Session, url: str) -> pd.DataFr
                 with tempfile.NamedTemporaryFile(delete=False, suffix=".csv") as tf:
                     tmp_csv_path = Path(tf.name)
                     for bchunk in resp.iter_content(chunk_size=1024 * 256):
+                        if max_wall_sec is not None and (time.monotonic() - start_mono) > max_wall_sec:
+                            raise TimeoutError(f"NWDP CSV download exceeded {max_wall_sec:.1f}s wall-clock limit")
                         if bchunk:
                             tf.write(bchunk)
                             bytes_read += len(bchunk)
@@ -567,11 +574,17 @@ def _fetch_nwdp_via_csv_stream(session: requests.Session, url: str) -> pd.DataFr
                 if bytes_read == 0:
                     raise IOError("Empty NWDP CSV response (0 bytes)")
             break
+        except TimeoutError:
+            if tmp_csv_path and tmp_csv_path.exists():
+                tmp_csv_path.unlink(missing_ok=True)
+            raise
         except Exception as exc:
             last_exc = exc
             if tmp_csv_path and tmp_csv_path.exists():
                 tmp_csv_path.unlink(missing_ok=True)
                 tmp_csv_path = None
+            if max_wall_sec is not None and (time.monotonic() - start_mono) > max_wall_sec:
+                raise TimeoutError(f"NWDP CSV download exceeded {max_wall_sec:.1f}s wall-clock limit") from exc
             if attempt == 0:
                 time.sleep(3.0)
     if tmp_csv_path is None:
@@ -623,6 +636,7 @@ def collect_nwdp_source(
     run_id: str,
     latest_hashes: dict[str, str],
     full_nwdp: bool = False,
+    max_wall_sec: float | None = None,
 ) -> dict[str, Any]:
     """Collect NWDP CWC river records via fast 14-day datastore daily and full CSV weekly,
     comparing by (Station, Data Acquisition Time) so late rows (>14d) and revised values are captured."""
@@ -687,7 +701,7 @@ def collect_nwdp_source(
 
         df_kl = pd.DataFrame()
         if is_full_sync:
-            df_kl = _fetch_nwdp_via_csv_stream(session, url)
+            df_kl = _fetch_nwdp_via_csv_stream(session, url, max_wall_sec=max_wall_sec)
         else:
             if resource_id:
                 try:
@@ -695,7 +709,7 @@ def collect_nwdp_source(
                 except Exception:
                     df_kl = pd.DataFrame()
             if len(df_kl) == 0:
-                df_kl = _fetch_nwdp_via_csv_stream(session, url)
+                df_kl = _fetch_nwdp_via_csv_stream(session, url, max_wall_sec=max_wall_sec)
 
         if len(df_kl) == 0:
             rec["kerala_total_rows"] = 0
@@ -798,11 +812,17 @@ def run_collection(
     centroids_path: Path = DEFAULT_CENTROIDS,
     include_archive: bool = True,
     skip_nwdp: bool = False,
+    only_nwdp: bool = False,
     stale_hours_kseb: float = 36.0,
     now_utc: datetime | None = None,
     full_nwdp: bool = False,
+    nwdp_budget_sec: float | None = 1200.0,
+    nwdp_source_timeout_sec: float | None = 480.0,
 ) -> tuple[list[dict[str, Any]], int]:
-    """Run all daily collection steps without letting one failing feed block the others."""
+    """Run collection steps incrementally, persisting logs and hashes after every completed source."""
+    if skip_nwdp and only_nwdp:
+        raise ValueError("Cannot specify both skip_nwdp=True and only_nwdp=True")
+
     now_utc = now_utc or datetime.now(timezone.utc)
     run_id = now_utc.strftime("%Y%m%dT%H%M%SZ")
 
@@ -813,26 +833,63 @@ def run_collection(
 
     results: list[dict[str, Any]] = []
     with requests.Session() as session:
-        rec_fc = collect_open_meteo_forecast(session, data_dir, centroids, now_utc, run_id, latest_hashes)
-        append_log_record(log_path, rec_fc)
-        results.append(rec_fc)
+        if not only_nwdp:
+            rec_fc = collect_open_meteo_forecast(session, data_dir, centroids, now_utc, run_id, latest_hashes)
+            append_log_record(log_path, rec_fc)
+            save_json_dict(hashes_path, latest_hashes)
+            results.append(rec_fc)
 
-        if include_archive:
-            rec_ar = collect_open_meteo_archive(session, data_dir, centroids, now_utc, run_id, latest_hashes)
-            append_log_record(log_path, rec_ar)
-            results.append(rec_ar)
+            if include_archive:
+                rec_ar = collect_open_meteo_archive(session, data_dir, centroids, now_utc, run_id, latest_hashes)
+                append_log_record(log_path, rec_ar)
+                save_json_dict(hashes_path, latest_hashes)
+                results.append(rec_ar)
 
-        rec_dm = collect_kseb_live(session, data_dir, now_utc, run_id, latest_hashes, stale_hours_kseb=stale_hours_kseb)
-        append_log_record(log_path, rec_dm)
-        results.append(rec_dm)
+            rec_dm = collect_kseb_live(session, data_dir, now_utc, run_id, latest_hashes, stale_hours_kseb=stale_hours_kseb)
+            append_log_record(log_path, rec_dm)
+            save_json_dict(hashes_path, latest_hashes)
+            results.append(rec_dm)
 
         if not skip_nwdp:
+            nwdp_start = time.monotonic()
             for src_cfg in NWDP_CWC_SOURCES:
-                rec_nv = collect_nwdp_source(session, data_dir, src_cfg, now_utc, run_id, latest_hashes, full_nwdp=full_nwdp)
+                if nwdp_budget_sec is not None:
+                    rem = nwdp_budget_sec - (time.monotonic() - nwdp_start)
+                    if rem <= 0:
+                        rec_to = {
+                            "run_id": run_id,
+                            "fetched_at_utc": now_utc.isoformat(),
+                            "fetched_at_ist": now_utc.astimezone(IST).isoformat(),
+                            "source": src_cfg["key"],
+                            "sync_mode": "weekly_full_csv" if full_nwdp else "daily_14d",
+                            "status": "FAILED",
+                            "new_records": 0,
+                            "revised_records": 0,
+                            "kerala_total_rows": 0,
+                            "min_obs_time": None,
+                            "max_obs_time": None,
+                            "age_hours": None,
+                            "is_stale": False,
+                            "stale_reason": None,
+                            "snapshot_path": None,
+                            "error": f"TimeoutError: NWDP step budget ({nwdp_budget_sec:.0f}s) exhausted before starting source",
+                        }
+                        append_log_record(log_path, rec_to)
+                        results.append(rec_to)
+                        continue
+                    src_cap = min(rem, nwdp_source_timeout_sec) if nwdp_source_timeout_sec is not None else rem
+                else:
+                    src_cap = nwdp_source_timeout_sec
+
+                rec_nv = collect_nwdp_source(
+                    session, data_dir, src_cfg, now_utc, run_id, latest_hashes,
+                    full_nwdp=full_nwdp, max_wall_sec=src_cap,
+                )
                 append_log_record(log_path, rec_nv)
+                if rec_nv["status"] != "FAILED":
+                    save_json_dict(hashes_path, latest_hashes)
                 results.append(rec_nv)
 
-    save_json_dict(hashes_path, latest_hashes)
     any_failed = any(r["status"] == "FAILED" for r in results)
     return results, (1 if any_failed else 0)
 
@@ -842,18 +899,27 @@ def main() -> int:
     parser.add_argument("--data-dir", type=Path, required=True, help="Target directory for immutable snapshots & logs.")
     parser.add_argument("--centroids", type=Path, default=DEFAULT_CENTROIDS, help="Path to district centroids JSON.")
     parser.add_argument("--no-archive", action="store_true", help="Skip separate Open-Meteo archive fetch.")
-    parser.add_argument("--skip-nwdp", action="store_true", help="Skip NWDP CWC river CSV fetches.")
+    parser.add_argument("--skip-nwdp", action="store_true", help="Collect fast feeds only (Open-Meteo Forecast/Archive + KSEB).")
+    parser.add_argument("--only-nwdp", action="store_true", help="Collect NWDP CWC river feeds only.")
     parser.add_argument("--full-nwdp", action="store_true", help="Force full NWDP CSV download instead of 14-day datastore lookback.")
+    parser.add_argument("--nwdp-budget-sec", type=float, default=1200.0, help="Overall NWDP time budget in seconds (<= step timeout).")
+    parser.add_argument("--nwdp-source-timeout-sec", type=float, default=480.0, help="Per-source NWDP wall-clock download limit in seconds.")
     parser.add_argument("--stale-hours-kseb", type=float, default=36.0, help="Staleness cutoff for KSEB dam readings.")
     args = parser.parse_args()
+
+    if args.skip_nwdp and args.only_nwdp:
+        parser.error("--skip-nwdp and --only-nwdp cannot be used together.")
 
     results, rc = run_collection(
         data_dir=args.data_dir,
         centroids_path=args.centroids,
         include_archive=not args.no_archive,
         skip_nwdp=args.skip_nwdp,
+        only_nwdp=args.only_nwdp,
         stale_hours_kseb=args.stale_hours_kseb,
         full_nwdp=args.full_nwdp,
+        nwdp_budget_sec=args.nwdp_budget_sec,
+        nwdp_source_timeout_sec=args.nwdp_source_timeout_sec,
     )
     for r in results:
         print(

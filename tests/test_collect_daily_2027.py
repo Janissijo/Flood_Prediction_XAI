@@ -442,6 +442,104 @@ class TestDailyCollector2027(unittest.TestCase):
             log_lines = (data_dir / "logs" / "collection_runs.jsonl").read_text(encoding="utf-8").splitlines()
             self.assertEqual(len(log_lines), 3)
 
+    def test_split_phases_and_nwdp_timeout_preserves_completed_source(self):
+        import time as _time
+        t_sun = datetime(2027, 7, 18, 0, 30, 0, tzinfo=timezone.utc)
+        today_iso = t_sun.astimezone(col.IST).strftime("%Y-%m-%d")
+        dmy_today = t_sun.astimezone(col.IST).strftime("%d.%m.%Y")
+        arch_dt = (t_sun.astimezone(col.IST) - timedelta(days=2)).strftime("%Y-%m-%d")
+
+        csv_031 = "Station,State,District,Data Acquisition Time,River Water Level Manual Hourly (meter)\nKidangoor,Kerala,Kottayam,18-07-2027 08:00:00,2.40\n"
+        csv_009 = "Station,State,District,Data Acquisition Time,River Water Level Manual Hourly (meter)\nMuthankera,Kerala,Wayanad,18-07-2027 08:00:00,708.10\n"
+        csv_015 = "Station,State,District,Data Acquisition Time,River Water Level Manual Hourly (meter)\nMalakkara,Kerala,Pathanamthitta,18-07-2027 08:00:00,1.90\n"
+
+        class _SlowResp(_FakeResp):
+            def iter_content(self, chunk_size=1024):
+                yield self.content[:10]
+                _time.sleep(0.08)
+                yield self.content[10:]
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            cent_path = tmp_path / "centroids.json"
+            cent_path.write_text(json.dumps(_make_centroids(2)), encoding="utf-8")
+            data_dir = tmp_path / "data_repo"
+
+            # Phase 1: fast feeds only (no NWDP requests made)
+            def get_fast(url, **kw):
+                if url.startswith(col.OPEN_METEO_FORECAST_URL):
+                    return _FakeResp(200, json_obj=_forecast_payload(today_iso, n=2, include_null=False))
+                if url.startswith(col.OPEN_METEO_ARCHIVE_URL):
+                    return _FakeResp(200, json_obj=_archive_payload(arch_dt, n=2))
+                if "live.json" in url:
+                    return _FakeResp(200, json_obj=_kseb_payload(dmy_today))
+                raise AssertionError(f"NWDP should not be called in --skip-nwdp fast phase: {url}")
+
+            with patch.object(col.requests.Session, "get", side_effect=get_fast):
+                res_fast, rc_fast = col.run_collection(
+                    data_dir, centroids_path=cent_path, include_archive=True, skip_nwdp=True, now_utc=t_sun
+                )
+            self.assertEqual(rc_fast, 0)
+            self.assertEqual({r["source"] for r in res_fast}, {"open_meteo_forecast", "open_meteo_archive", "kseb_live"})
+            self.assertEqual(len(list((data_dir / "snapshots" / "open_meteo_forecast").rglob("*.json.gz"))), 1)
+
+            # Phase 2: 031 succeeds, 009 exceeds per-source wall-clock timeout, 015 still runs & succeeds
+            def get_nwdp(url, **kw):
+                if "_031_" in url:
+                    return _FakeResp(200, text_body=csv_031, headers={"Content-Length": str(len(csv_031))})
+                if "_009_" in url:
+                    return _SlowResp(200, text_body=csv_009, headers={"Content-Length": str(len(csv_009))})
+                if "_015_" in url:
+                    return _FakeResp(200, text_body=csv_015, headers={"Content-Length": str(len(csv_015))})
+                raise AssertionError(f"Fast feeds should not be called in --only-nwdp phase: {url}")
+
+            def head_nwdp(url, **kw):
+                if "_031_" in url:
+                    return _FakeResp(200, headers={"ETag": '"h031"'})
+                if "_009_" in url:
+                    return _FakeResp(200, headers={"ETag": '"h009"'})
+                return _FakeResp(200, headers={"ETag": '"h015"'})
+
+            with patch.object(col.requests.Session, "get", side_effect=get_nwdp), \
+                 patch.object(col.requests.Session, "head", side_effect=head_nwdp), \
+                 patch.object(col, "NWDP_CWC_SOURCES", col.NWDP_CWC_SOURCES[:3]):
+                res_nw, rc_nw = col.run_collection(
+                    data_dir, centroids_path=cent_path, only_nwdp=True,
+                    now_utc=t_sun, nwdp_budget_sec=5.0, nwdp_source_timeout_sec=0.04,
+                )
+
+            self.assertEqual(rc_nw, 1)
+            by_src = {r["source"]: r for r in res_nw}
+            self.assertEqual(by_src["cwc_031_rwl"]["status"], "OK")
+            self.assertEqual(by_src["cwc_009_rwl"]["status"], "FAILED")
+            self.assertIn("TimeoutError", by_src["cwc_009_rwl"]["error"])
+            self.assertEqual(by_src["cwc_015_rwl"]["status"], "OK")
+
+            # Completed sources (031 & 015) persisted snapshots + index + hashes; timed-out 009 did NOT
+            self.assertEqual(len(list((data_dir / "snapshots" / "nwdp_river" / "cwc_031_rwl").rglob("*.csv.gz"))), 1)
+            self.assertEqual(len(list((data_dir / "snapshots" / "nwdp_river" / "cwc_015_rwl").rglob("*.csv.gz"))), 1)
+            self.assertEqual(len(list((data_dir / "snapshots" / "nwdp_river" / "cwc_009_rwl").rglob("*"))), 0)
+            self.assertTrue((data_dir / "state" / "nwdp_index_cwc_031_rwl.tsv.gz").exists())
+            self.assertTrue((data_dir / "state" / "nwdp_index_cwc_015_rwl.tsv.gz").exists())
+            self.assertFalse((data_dir / "state" / "nwdp_index_cwc_009_rwl.tsv.gz").exists())
+
+            hashes = json.loads((data_dir / "state" / "latest_payload_hashes.json").read_text(encoding="utf-8"))
+            self.assertEqual(hashes["head:cwc_031_rwl"], '"h031"||')
+            self.assertEqual(hashes["head:cwc_015_rwl"], '"h015"||')
+            self.assertNotIn("head:cwc_009_rwl", hashes)
+            self.assertNotIn("last_full_nwdp:cwc_009_rwl", hashes)
+
+            # Exhausted NWDP budget test: once nwdp_budget_sec <= 0, remaining source logs FAILED without modifying state
+            with patch.object(col, "NWDP_CWC_SOURCES", [col.NWDP_CWC_SOURCES[1]]):
+                res_bd, rc_bd = col.run_collection(
+                    data_dir, centroids_path=cent_path, only_nwdp=True,
+                    now_utc=t_sun + timedelta(hours=1), nwdp_budget_sec=0.0,
+                )
+            self.assertEqual(rc_bd, 1)
+            self.assertEqual(res_bd[0]["status"], "FAILED")
+            self.assertIn("budget", res_bd[0]["error"])
+            self.assertFalse((data_dir / "state" / "nwdp_index_cwc_009_rwl.tsv.gz").exists())
+
 
 if __name__ == "__main__":
     unittest.main()
