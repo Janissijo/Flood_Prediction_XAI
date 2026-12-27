@@ -504,13 +504,20 @@ def _fetch_nwdp_via_datastore(
     resource_id: str,
     now_ist: datetime,
     lookback_days: int = 14,
+    max_wall_sec: float | None = None,
 ) -> pd.DataFrame:
-    """Query CKAN datastore_search filtered to State='Kerala' over the past N days."""
+    """Query CKAN datastore_search filtered to State='Kerala' over the past N days (strictly <= lookback_days)."""
     records_by_id: dict[Any, dict[str, Any]] = {}
+    start_mono = time.monotonic()
+    cutoff_ist = (now_ist - timedelta(days=lookback_days)).replace(hour=0, minute=0, second=0, microsecond=0)
     for d_off in range(lookback_days):
+        if max_wall_sec is not None and (time.monotonic() - start_mono) > max_wall_sec:
+            raise TimeoutError(f"NWDP datastore query exceeded {max_wall_sec:.1f}s wall-clock limit")
         dmy = (now_ist - timedelta(days=d_off)).strftime("%d-%m-%Y")
         offset = 0
         while True:
+            if max_wall_sec is not None and (time.monotonic() - start_mono) > max_wall_sec:
+                raise TimeoutError(f"NWDP datastore query exceeded {max_wall_sec:.1f}s wall-clock limit")
             resp = http_get_with_retry(
                 session,
                 NWDP_CKAN_DATASTORE_URL,
@@ -521,7 +528,7 @@ def _fetch_nwdp_via_datastore(
                     "limit": 2000,
                     "offset": offset,
                 },
-                timeout=(15, 30),
+                timeout=(15, 60),
                 retries=2,
                 backoff_sec=1.5,
             )
@@ -541,7 +548,12 @@ def _fetch_nwdp_via_datastore(
                 break
     if not records_by_id:
         return pd.DataFrame()
-    return pd.DataFrame(list(records_by_id.values()))
+    df_out = pd.DataFrame(list(records_by_id.values()))
+    if "Data Acquisition Time" in df_out.columns:
+        obs_ts = pd.to_datetime(df_out["Data Acquisition Time"], dayfirst=True, errors="coerce")
+        keep = obs_ts.notna() & (obs_ts.dt.tz_localize(IST, ambiguous="NaT", nonexistent="shift_forward") >= cutoff_ist)
+        df_out = df_out[keep].reset_index(drop=True)
+    return df_out
 
 
 def _fetch_nwdp_via_csv_stream(
@@ -610,22 +622,29 @@ def _fetch_nwdp_via_csv_stream(
     return pd.concat(kl_chunks, ignore_index=True) if kl_chunks else pd.DataFrame()
 
 
-def _should_run_full_nwdp(now_ist: datetime, latest_hashes: dict[str, str], source: str, full_nwdp: bool) -> bool:
-    if full_nwdp:
-        return True
+def _check_full_baseline_status(
+    now_ist: datetime,
+    latest_hashes: dict[str, str],
+    index_path: Path,
+    source: str,
+) -> tuple[str, str | None]:
+    """Check whether a local full NWDP baseline exists and is <=10 days old."""
     last_full_raw = latest_hashes.get(f"last_full_nwdp:{source}")
-    if not last_full_raw:
-        return True
+    if not index_path.exists() or not last_full_raw:
+        return "MISSING_BASELINE", "NO_FULL_BASELINE: run local full NWDP sync (--only-nwdp --full-nwdp)"
     try:
         last_dt = datetime.fromisoformat(last_full_raw)
         if last_dt.tzinfo is None:
             last_dt = last_dt.replace(tzinfo=IST)
     except ValueError:
-        return True
-    # Automatic weekly full sync on Sunday IST (if not already completed today) or after >=7 days
-    if now_ist.weekday() == 6 and last_dt.date() < now_ist.date():
-        return True
-    return (now_ist - last_dt).total_seconds() >= 7 * 86400 - 3600
+        return "MISSING_BASELINE", "NO_FULL_BASELINE: unparseable last_full_nwdp timestamp"
+    age_days = (now_ist - last_dt).total_seconds() / 86400.0
+    if age_days > 10.0:
+        return (
+            "OVERDUE",
+            f"FULL_SYNC_OVERDUE: last full sync {last_dt.strftime('%Y-%m-%d')} is {age_days:.1f}d old (>10d); run local --only-nwdp --full-nwdp",
+        )
+    return "OK", None
 
 
 def collect_nwdp_source(
@@ -638,21 +657,29 @@ def collect_nwdp_source(
     full_nwdp: bool = False,
     max_wall_sec: float | None = None,
 ) -> dict[str, Any]:
-    """Collect NWDP CWC river records via fast 14-day datastore daily and full CSV weekly,
-    comparing by (Station, Data Acquisition Time) so late rows (>14d) and revised values are captured."""
+    """Collect NWDP CWC river records:
+    - full_nwdp=False (default / GitHub Actions): strictly 14-day datastore lookback, NEVER falls back to full CSV.
+      Logs clearly if no local full baseline exists or last full sync is >10 days old.
+    - full_nwdp=True (local PC weekly): streams full CSV and compares by (Station, Data Acquisition Time).
+    """
     source = src_cfg["key"]
     stale_hours = float(src_cfg["stale_hours"])
     url = src_cfg["url"]
     resource_id = src_cfg.get("resource_id")
     now_ist = now_utc.astimezone(IST)
     today_ist = now_ist.strftime("%Y-%m-%d")
-    is_full_sync = _should_run_full_nwdp(now_ist, latest_hashes, source, full_nwdp)
+    is_full_sync = bool(full_nwdp)
+    index_path = data_dir / "state" / f"nwdp_index_{source}.tsv.gz"
+    base_status, base_warn = ("OK", None) if is_full_sync else _check_full_baseline_status(now_ist, latest_hashes, index_path, source)
+
     rec: dict[str, Any] = {
         "run_id": run_id,
         "fetched_at_utc": now_utc.isoformat(),
         "fetched_at_ist": now_ist.isoformat(),
         "source": source,
-        "sync_mode": "weekly_full_csv" if is_full_sync else "daily_14d",
+        "sync_mode": "full_csv" if is_full_sync else "daily_14d",
+        "baseline_status": base_status,
+        "baseline_warning": base_warn,
         "status": "FAILED",
         "new_records": 0,
         "revised_records": 0,
@@ -660,14 +687,13 @@ def collect_nwdp_source(
         "min_obs_time": None,
         "max_obs_time": None,
         "age_hours": None,
-        "is_stale": False,
-        "stale_reason": None,
+        "is_stale": bool(base_warn),
+        "stale_reason": base_warn,
         "snapshot_path": None,
         "error": None,
     }
     try:
         head_sig = None
-        index_path = data_dir / "state" / f"nwdp_index_{source}.tsv.gz"
         try:
             hr = session.head(url, headers=HEADERS, timeout=(10, 20), allow_redirects=True)
             if hr.status_code == 200 and getattr(hr, "headers", None):
@@ -682,6 +708,7 @@ def collect_nwdp_source(
         head_key = f"last_full_head:{source}" if is_full_sync else f"head:{source}"
         if head_sig and latest_hashes.get(head_key) == head_sig and index_path.exists():
             prev_obs_raw = latest_hashes.get(f"obs:{source}")
+            stale_reasons = [base_warn] if base_warn else []
             if prev_obs_raw:
                 prev_obs = json.loads(prev_obs_raw)
                 rec["min_obs_time"] = prev_obs.get("min_obs_time")
@@ -692,29 +719,33 @@ def collect_nwdp_source(
                     age_h = max(0.0, (now_ist - max_dt).total_seconds() / 3600.0)
                     rec["age_hours"] = round(age_h, 2)
                     if age_h > stale_hours:
-                        rec["is_stale"] = True
-                        rec["stale_reason"] = f"Latest Kerala obs {rec['max_obs_time']} is {age_h:.1f}h old (>{stale_hours:.0f}h)"
+                        stale_reasons.append(f"Latest Kerala obs {rec['max_obs_time']} is {age_h:.1f}h old (>{stale_hours:.0f}h)")
             if is_full_sync:
                 latest_hashes[f"last_full_nwdp:{source}"] = now_ist.isoformat()
+            rec["is_stale"] = len(stale_reasons) > 0
+            rec["stale_reason"] = "; ".join(stale_reasons) if stale_reasons else None
             rec["status"] = "STALE_UNCHANGED" if rec["is_stale"] else "UNCHANGED_SKIPPED"
             return rec
 
-        df_kl = pd.DataFrame()
         if is_full_sync:
             df_kl = _fetch_nwdp_via_csv_stream(session, url, max_wall_sec=max_wall_sec)
         else:
-            if resource_id:
-                try:
-                    df_kl = _fetch_nwdp_via_datastore(session, resource_id, now_ist, lookback_days=14)
-                except Exception:
-                    df_kl = pd.DataFrame()
-            if len(df_kl) == 0:
-                df_kl = _fetch_nwdp_via_csv_stream(session, url, max_wall_sec=max_wall_sec)
+            if not resource_id:
+                raise ValueError(f"No CKAN resource_id configured for daily_14d source {source}")
+            # Strictly filtered 14-day datastore query; never falls back to full CSV download
+            df_kl = _fetch_nwdp_via_datastore(
+                session, resource_id, now_ist, lookback_days=14, max_wall_sec=max_wall_sec
+            )
 
+        stale_reasons = [base_warn] if base_warn else []
         if len(df_kl) == 0:
             rec["kerala_total_rows"] = 0
+            stale_reasons.append(
+                "Zero Kerala rows in 14-day datastore window (full CSV download disabled in daily_14d mode)"
+                if not is_full_sync else f"Zero Kerala rows found in {source}"
+            )
             rec["is_stale"] = True
-            rec["stale_reason"] = f"Zero recent Kerala rows found in {source}"
+            rec["stale_reason"] = "; ".join(stale_reasons)
             rec["status"] = "STALE"
             return rec
 
@@ -735,11 +766,12 @@ def collect_nwdp_source(
             rec["max_obs_time"] = max_dt.strftime("%Y-%m-%dT%H:%M:%S")
             rec["age_hours"] = round(age_h, 2)
             if age_h > stale_hours:
-                rec["is_stale"] = True
-                rec["stale_reason"] = f"Latest Kerala obs {rec['max_obs_time']} is {age_h:.1f}h old (>{stale_hours:.0f}h)"
+                stale_reasons.append(f"Latest Kerala obs {rec['max_obs_time']} is {age_h:.1f}h old (>{stale_hours:.0f}h)")
         else:
-            rec["is_stale"] = True
-            rec["stale_reason"] = f"No rows with populated {val_col!r} in {source}"
+            stale_reasons.append(f"No rows with populated {val_col!r} in {source}")
+
+        rec["is_stale"] = len(stale_reasons) > 0
+        rec["stale_reason"] = "; ".join(stale_reasons) if stale_reasons else None
 
         st_time_index = load_station_time_index(index_path)
 
@@ -861,7 +893,7 @@ def run_collection(
                             "fetched_at_utc": now_utc.isoformat(),
                             "fetched_at_ist": now_utc.astimezone(IST).isoformat(),
                             "source": src_cfg["key"],
-                            "sync_mode": "weekly_full_csv" if full_nwdp else "daily_14d",
+                            "sync_mode": "full_csv" if full_nwdp else "daily_14d",
                             "status": "FAILED",
                             "new_records": 0,
                             "revised_records": 0,

@@ -155,7 +155,7 @@ class TestDailyCollector2027(unittest.TestCase):
             with patch.object(col.requests.Session, "get", side_effect=fake_get), \
                  patch.object(col.requests.Session, "head", return_value=_FakeResp(200, headers={"ETag": '"e1"', "Content-Length": str(len(csv_v1))})), \
                  patch.object(col, "NWDP_CWC_SOURCES", [col.NWDP_CWC_SOURCES[0]]):
-                res1, rc1 = col.run_collection(data_dir, centroids_path=cent_path, include_archive=True, now_utc=fixed_utc)
+                res1, rc1 = col.run_collection(data_dir, centroids_path=cent_path, include_archive=True, now_utc=fixed_utc, full_nwdp=True)
                 self.assertEqual(rc1, 0)
 
                 # Verbatim nulls in Forecast + empty CSV cell kept "" (never 0)
@@ -189,7 +189,7 @@ class TestDailyCollector2027(unittest.TestCase):
                      patch.object(col.requests.Session, "head", return_value=_FakeResp(200, headers={"ETag": '"e1"', "Content-Length": str(len(csv_v1))})):
                     res2, rc2 = col.run_collection(
                         data_dir, centroids_path=cent_path, include_archive=True,
-                        now_utc=fixed_utc + timedelta(minutes=15),
+                        now_utc=fixed_utc + timedelta(minutes=15), full_nwdp=True,
                     )
                 self.assertEqual(rc2, 0)
                 self.assertTrue(all(r["new_records"] == 0 for r in res2))
@@ -261,7 +261,7 @@ class TestDailyCollector2027(unittest.TestCase):
             cent_path.write_text(json.dumps(_make_centroids(2)), encoding="utf-8")
             data_dir = tmp_path / "data_repo"
 
-            def run_at(t_utc, csv_body, etag_str):
+            def run_at(t_utc, csv_body, etag_str, use_full=False):
                 ist = t_utc.astimezone(col.IST)
                 t_iso = ist.strftime("%Y-%m-%d")
                 dmy = ist.strftime("%d.%m.%Y")
@@ -285,22 +285,22 @@ class TestDailyCollector2027(unittest.TestCase):
                 with patch.object(col.requests.Session, "get", side_effect=fake_get), \
                      patch.object(col.requests.Session, "head", return_value=_FakeResp(200, headers={"ETag": etag_str})), \
                      patch.object(col, "NWDP_CWC_SOURCES", [col.NWDP_CWC_SOURCES[0]]):
-                    return col.run_collection(data_dir, centroids_path=cent_path, include_archive=False, now_utc=t_utc)
+                    return col.run_collection(data_dir, centroids_path=cent_path, include_archive=False, now_utc=t_utc, full_nwdp=use_full)
 
-            res1, _ = run_at(t_sun1, csv_sun1, '"e_sun1"')
-            self.assertEqual([r for r in res1 if r["source"] == "cwc_031_rwl"][0]["sync_mode"], "weekly_full_csv")
+            res1, _ = run_at(t_sun1, csv_sun1, '"e_sun1"', use_full=True)
+            self.assertEqual([r for r in res1 if r["source"] == "cwc_031_rwl"][0]["sync_mode"], "full_csv")
 
             # Monday uses 14d datastore lookback -> picks up July 19, does NOT see June rows (>14d old)
-            res_mon, _ = run_at(t_mon, csv_sun2, '"e_mon"')
+            res_mon, _ = run_at(t_mon, csv_sun2, '"e_mon"', use_full=False)
             mon_nwdp = [r for r in res_mon if r["source"] == "cwc_031_rwl"][0]
             self.assertEqual(mon_nwdp["sync_mode"], "daily_14d")
             self.assertEqual(mon_nwdp["new_records"], 1)
 
-            # Next Sunday triggers weekly full CSV -> catches 30-day-late June 25 row AND revised June 01 row
-            res_sun2, rc_sun2 = run_at(t_sun2, csv_sun2, '"e_sun2"')
+            # Manual/local weekly full CSV catches 30-day-late June 25 row AND revised June 01 row
+            res_sun2, rc_sun2 = run_at(t_sun2, csv_sun2, '"e_sun2"', use_full=True)
             self.assertEqual(rc_sun2, 0)
             sun2_nwdp = [r for r in res_sun2 if r["source"] == "cwc_031_rwl"][0]
-            self.assertEqual(sun2_nwdp["sync_mode"], "weekly_full_csv")
+            self.assertEqual(sun2_nwdp["sync_mode"], "full_csv")
             self.assertEqual(sun2_nwdp["new_records"], 2)
             self.assertEqual(sun2_nwdp["revised_records"], 1)
 
@@ -337,8 +337,8 @@ class TestDailyCollector2027(unittest.TestCase):
             with patch.object(col.requests.Session, "get", side_effect=fake_get), \
                  patch.object(col.requests.Session, "head", return_value=_FakeResp(200, headers={})), \
                  patch.object(col, "NWDP_CWC_SOURCES", [col.NWDP_CWC_SOURCES[0]]):
-                res1, rc1 = col.run_collection(data_dir, centroids_path=cent_path, include_archive=False, now_utc=fixed_utc)
-                res2, rc2 = col.run_collection(data_dir, centroids_path=cent_path, include_archive=False, now_utc=fixed_utc + timedelta(minutes=10))
+                res1, rc1 = col.run_collection(data_dir, centroids_path=cent_path, include_archive=False, now_utc=fixed_utc, full_nwdp=True)
+                res2, rc2 = col.run_collection(data_dir, centroids_path=cent_path, include_archive=False, now_utc=fixed_utc + timedelta(minutes=10), full_nwdp=True)
 
             self.assertEqual((rc1, rc2), (0, 0))
             self.assertEqual([r for r in res1 if r["source"] == "cwc_031_rwl"][0]["new_records"], 1)
@@ -373,7 +373,7 @@ class TestDailyCollector2027(unittest.TestCase):
             with patch.object(col.requests.Session, "get", side_effect=get_ok), \
                  patch.object(col.requests.Session, "head", return_value=_FakeResp(200, headers={"ETag": '"e1"'})), \
                  patch.object(col, "NWDP_CWC_SOURCES", [col.NWDP_CWC_SOURCES[0]]):
-                _, rc1 = col.run_collection(data_dir, centroids_path=cent_path, include_archive=False, now_utc=t1)
+                _, rc1 = col.run_collection(data_dir, centroids_path=cent_path, include_archive=False, now_utc=t1, full_nwdp=True)
             self.assertEqual(rc1, 0)
 
             idx_path = data_dir / "state" / "nwdp_index_cwc_031_rwl.tsv.gz"
@@ -504,7 +504,7 @@ class TestDailyCollector2027(unittest.TestCase):
                  patch.object(col.requests.Session, "head", side_effect=head_nwdp), \
                  patch.object(col, "NWDP_CWC_SOURCES", col.NWDP_CWC_SOURCES[:3]):
                 res_nw, rc_nw = col.run_collection(
-                    data_dir, centroids_path=cent_path, only_nwdp=True,
+                    data_dir, centroids_path=cent_path, only_nwdp=True, full_nwdp=True,
                     now_utc=t_sun, nwdp_budget_sec=5.0, nwdp_source_timeout_sec=0.04,
                 )
 
@@ -539,6 +539,103 @@ class TestDailyCollector2027(unittest.TestCase):
             self.assertEqual(res_bd[0]["status"], "FAILED")
             self.assertIn("budget", res_bd[0]["error"])
             self.assertFalse((data_dir / "state" / "nwdp_index_cwc_009_rwl.tsv.gz").exists())
+
+    def test_daily_mode_never_falls_back_to_full_csv_and_logs_baseline_warnings(self):
+        # Sunday first run with NO baseline and full_nwdp=False -> must stay in daily_14d, never hit full CSV
+        t_sun = datetime(2027, 7, 18, 0, 30, 0, tzinfo=timezone.utc)
+        now_ist = t_sun.astimezone(col.IST)
+        today_dmy_time = f"{now_ist.strftime('%d-%m-%Y')} 08:00:00"
+        stale_20d_time = f"{(now_ist - timedelta(days=20)).strftime('%d-%m-%Y')} 08:00:00"
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            cent_path = tmp_path / "centroids.json"
+            cent_path.write_text(json.dumps(_make_centroids(2)), encoding="utf-8")
+            data_dir = tmp_path / "data_repo"
+
+            ds_calls = []
+
+            def fake_ds(url, params=None, **kw):
+                if not url.startswith(col.NWDP_CKAN_DATASTORE_URL):
+                    raise AssertionError(f"Full CSV download must NEVER run when full_nwdp=False: {url}")
+                ds_calls.append(json.loads(params["q"])["Data Acquisition Time"])
+                # Return one current row + one 20-day-old row (simulating swapped FTS match) to verify strict 14d filter
+                if ds_calls[-1] == now_ist.strftime("%d-%m-%Y"):
+                    recs = [
+                        {"_id": 1, "Station": "Kidangoor", "State": "Kerala", "District": "Kottayam", "Data Acquisition Time": today_dmy_time, "River Water Level Manual Hourly (meter)": "2.5"},
+                        {"_id": 2, "Station": "Kidangoor", "State": "Kerala", "District": "Kottayam", "Data Acquisition Time": stale_20d_time, "River Water Level Manual Hourly (meter)": "1.1"},
+                    ]
+                else:
+                    recs = []
+                return _FakeResp(200, json_obj={"result": {"total": len(recs), "records": recs}})
+
+            with patch.object(col.requests.Session, "get", side_effect=fake_ds), \
+                 patch.object(col.requests.Session, "head", return_value=_FakeResp(200, headers={"ETag": '"e1"'})), \
+                 patch.object(col, "NWDP_CWC_SOURCES", [col.NWDP_CWC_SOURCES[0]]):
+                res1, rc1 = col.run_collection(
+                    data_dir, centroids_path=cent_path, only_nwdp=True, now_utc=t_sun, full_nwdp=False
+                )
+
+            self.assertEqual(rc1, 0)
+            self.assertEqual(len(ds_calls), 14)  # exactly 14 days queried
+            r1 = res1[0]
+            self.assertEqual(r1["sync_mode"], "daily_14d")
+            self.assertEqual(r1["baseline_status"], "MISSING_BASELINE")
+            self.assertIn("NO_FULL_BASELINE", r1["stale_reason"])
+            self.assertTrue(r1["is_stale"])
+            self.assertEqual(r1["new_records"], 1)  # 20-day-old row filtered out strictly!
+
+            # 0-row datastore result in daily_14d must NOT fall back to full CSV download
+            def fake_ds_empty(url, params=None, **kw):
+                if not url.startswith(col.NWDP_CKAN_DATASTORE_URL):
+                    raise AssertionError(f"0-row datastore result must NOT fall back to full CSV: {url}")
+                return _FakeResp(200, json_obj={"result": {"total": 0, "records": []}})
+
+            with patch.object(col.requests.Session, "get", side_effect=fake_ds_empty), \
+                 patch.object(col.requests.Session, "head", return_value=_FakeResp(200, headers={"ETag": '"e2"'})), \
+                 patch.object(col, "NWDP_CWC_SOURCES", [col.NWDP_CWC_SOURCES[0]]):
+                res_emp, rc_emp = col.run_collection(
+                    data_dir, centroids_path=cent_path, only_nwdp=True, now_utc=t_sun + timedelta(days=1), full_nwdp=False
+                )
+            self.assertEqual(rc_emp, 0)
+            self.assertEqual(res_emp[0]["status"], "STALE")
+            self.assertIn("full CSV download disabled in daily_14d mode", res_emp[0]["stale_reason"])
+
+            # Datastore HTTP 503 error in daily_14d must fail cleanly and NOT fall back to full CSV download
+            def fake_ds_err(url, **kw):
+                if not url.startswith(col.NWDP_CKAN_DATASTORE_URL):
+                    raise AssertionError(f"Datastore error must NOT fall back to full CSV: {url}")
+                return _FakeResp(503)
+
+            with patch.object(col.requests.Session, "get", side_effect=fake_ds_err), \
+                 patch.object(col.requests.Session, "head", return_value=_FakeResp(200, headers={"ETag": '"e3"'})), \
+                 patch.object(col, "NWDP_CWC_SOURCES", [col.NWDP_CWC_SOURCES[0]]), \
+                 patch("time.sleep", return_value=None):
+                res_err, rc_err = col.run_collection(
+                    data_dir, centroids_path=cent_path, only_nwdp=True, now_utc=t_sun + timedelta(days=2), full_nwdp=False
+                )
+            self.assertEqual(rc_err, 1)
+            self.assertEqual(res_err[0]["status"], "FAILED")
+
+            # Seed an 11-day-old full baseline -> daily_14d logs FULL_SYNC_OVERDUE (>10d)
+            hashes_path = data_dir / "state" / "latest_payload_hashes.json"
+            h_obj = json.loads(hashes_path.read_text(encoding="utf-8"))
+            h_obj["last_full_nwdp:cwc_031_rwl"] = (now_ist + timedelta(days=11) - timedelta(days=11)).isoformat()
+            # Test at +11 days from t_sun while setting last_full_nwdp = t_sun
+            h_obj["last_full_nwdp:cwc_031_rwl"] = now_ist.isoformat()
+            hashes_path.write_text(json.dumps(h_obj), encoding="utf-8")
+
+            with patch.object(col.requests.Session, "get", side_effect=fake_ds_empty), \
+                 patch.object(col.requests.Session, "head", return_value=_FakeResp(200, headers={"ETag": '"e1"'})), \
+                 patch.object(col, "NWDP_CWC_SOURCES", [col.NWDP_CWC_SOURCES[0]]):
+                res_ov, rc_ov = col.run_collection(
+                    data_dir, centroids_path=cent_path, only_nwdp=True,
+                    now_utc=t_sun + timedelta(days=11), full_nwdp=False,
+                )
+            self.assertEqual(rc_ov, 0)
+            self.assertEqual(res_ov[0]["baseline_status"], "OVERDUE")
+            self.assertIn("FULL_SYNC_OVERDUE", res_ov[0]["stale_reason"])
+            self.assertIn(">10d", res_ov[0]["stale_reason"])
 
 
 if __name__ == "__main__":
