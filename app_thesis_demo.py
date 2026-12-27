@@ -25,6 +25,7 @@ import xgboost as xgb
 
 from live_helpers import (
     build_live_log_snapshot,
+    check_headroom_verified,
     compute_dashboard_metrics,
     compute_live_rain_windows,
     find_missing_mapped_dams,
@@ -499,6 +500,7 @@ def build_live_scored_frame(om_res, pr_res, dam_live, dists, norm_stats, topo_ma
             frl = parse_num(dm.get("FRL"))
             rule_lvl = parse_num(dm.get("ruleLevel"))
             blue, orange, red = parse_num(dm.get("blueLevel")), parse_num(dm.get("orangeLevel")), parse_num(dm.get("redLevel"))
+            hr_ok, hr_note = check_headroom_verified(frl, blue, orange, red, rule_lvl)
             wl = parse_num(latest.get("waterLevel"))
             if pd.notna(wl) and dname == "Anathode" and wl > 2000.0:
                 wl /= 100.0
@@ -554,6 +556,8 @@ def build_live_scored_frame(om_res, pr_res, dam_live, dists, norm_stats, topo_ma
                     "is_flagged": is_flagged,
                     "is_confirmed_clear": is_confirmed_clear,
                     "missing_from_feed": False,
+                    "headroom_verified": hr_ok,
+                    "headroom_note": hr_note,
                     "remarks": remarks,
                 })
         missing_dams = find_missing_mapped_dams(present_dams, DAM_NAME_TO_DIST)
@@ -574,6 +578,8 @@ def build_live_scored_frame(om_res, pr_res, dam_live, dists, norm_stats, topo_ma
                     "is_flagged": False,
                     "is_confirmed_clear": False,
                     "missing_from_feed": True,
+                    "headroom_verified": False,
+                    "headroom_note": "Dam missing from live feed — headroom unverified",
                     "remarks": "",
                 })
 
@@ -1043,6 +1049,10 @@ with tab_map:
                                     f"**KSEB dams with status unknown or stale (>24h / missing):** {unk_txt}. "
                                     "Verify current levels directly with KSEB; not all Kerala dams are covered."
                                 )
+                            unverified_hr = [d for d in d_entries if (not d.get("missing_from_feed")) and (not d.get("headroom_verified", True))]
+                            if unverified_hr:
+                                hr_msg = "; ".join(f"**{d['name']}** ({d['headroom_note']})" for d in unverified_hr)
+                                st.warning(f"**Dam headroom unverified:** {hr_msg}.")
                             if confirmed_clear:
                                 clear_names = ", ".join(sorted(set(d["name"] for d in confirmed_clear)))
                                 st.info(

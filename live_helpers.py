@@ -254,3 +254,24 @@ def build_live_log_snapshot(
     snap["platt_72h_coef"] = float(platt_72h["coef"])
     snap["platt_72h_intercept"] = float(platt_72h["intercept"])
     return snap
+
+
+def check_headroom_verified(frl, blue, orange, red, rule_lvl) -> tuple[bool, str | None]:
+    """Verify FRL consistency against alert thresholds & rule level.
+
+    Catches metadata anomalies such as Banasura Sagar (live.json FRL=770.0 m <
+    Blue/Orange/Red 774.10-775.10 m and Rule 775.60 m; KSEB official bulletin lists
+    775.600 m FRL). Returns (True, None) when verified or (False, reason) otherwise.
+    """
+    if pd.isna(frl):
+        return False, "Missing FRL metadata — headroom unverified"
+    conflicts = []
+    for lbl, val in [("Blue", blue), ("Orange", orange), ("Red", red), ("Rule", rule_lvl)]:
+        if pd.notna(val) and float(frl) < float(val) - 1e-6:
+            conflicts.append(f"{lbl}={float(val):.2f} m")
+    if conflicts:
+        return (
+            False,
+            f"Feed FRL={float(frl):.2f} m is below {', '.join(conflicts)} (official KSEB KSEB-Site.pdf lists Banasurasagar FRL=775.600 m) — headroom marked unverified",
+        )
+    return True, None

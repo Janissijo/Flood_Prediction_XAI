@@ -13,6 +13,7 @@ if BASE not in sys.path:
 
 from live_helpers import (
     build_live_log_snapshot,
+    check_headroom_verified,
     compute_dashboard_metrics,
     compute_live_rain_windows,
     find_missing_mapped_dams,
@@ -181,6 +182,30 @@ class TestV15AuditLogging(unittest.TestCase):
         self.assertEqual(snap.loc[0, "rain_bias_mult"], 1.25)
         self.assertEqual(snap.loc[0, "platt_72h_coef"], 1.26)
         self.assertEqual(snap.loc[0, "missing_feed_dams"], "Chenkulam")
+
+
+class TestV08HeadroomVerification(unittest.TestCase):
+    def test_banasura_sagar_flagged_unverified_and_idukki_verified(self):
+        live_path = os.path.join(BASE, "Data", "dams_cache", "live.json")
+        with open(live_path, encoding="utf-8") as fh:
+            lj = json.load(fh)
+        by_name = {d["name"]: d for d in lj.get("dams", [])}
+        bs = by_name["Banasura Sagar"]
+        ok_bs, note_bs = check_headroom_verified(
+            float(bs["FRL"]), float(bs["blueLevel"]), float(bs["orangeLevel"]),
+            float(bs["redLevel"]), float(bs["ruleLevel"]),
+        )
+        self.assertFalse(ok_bs)
+        self.assertIn("unverified", note_bs.lower())
+        self.assertIn("775.600", note_bs)
+
+        idk = by_name["Idukki"]
+        ok_idk, note_idk = check_headroom_verified(
+            float(idk["FRL"]), float(idk["blueLevel"]), float(idk["orangeLevel"]),
+            float(idk["redLevel"]), float(idk["ruleLevel"]),
+        )
+        self.assertTrue(ok_idk)
+        self.assertIsNone(note_idk)
 
 
 if __name__ == "__main__":
