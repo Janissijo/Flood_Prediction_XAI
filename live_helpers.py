@@ -1,5 +1,6 @@
 """Pure-Python helpers for app_thesis_demo.py live feed parsing and validation."""
 
+import math
 import re
 import numpy as np
 import pandas as pd
@@ -49,18 +50,91 @@ def parse_gate_status(spill, remarks: str) -> str:
     return "unknown"
 
 
+def parse_float_series(values) -> list[float]:
+    """Convert raw numeric sequence to floats, preserving None/nulls as NaN (never 0.0)."""
+    out = []
+    for x in values or []:
+        if x is None or (isinstance(x, str) and not x.strip()):
+            out.append(float("nan"))
+        else:
+            try:
+                v = float(x)
+                out.append(v if math.isfinite(v) else float("nan"))
+            except (TypeError, ValueError):
+                out.append(float("nan"))
+    return out
+
+
+def validate_open_meteo_payload(om_res, expected_count: int, today_iso: str) -> tuple[bool, str | None]:
+    """Verify Open-Meteo multi-location daily response structure and presence of today_iso."""
+    if not isinstance(om_res, list) or len(om_res) != expected_count:
+        if isinstance(om_res, dict) and om_res.get("reason"):
+            return False, f"Open-Meteo API error: {om_res.get('reason')}"
+        return False, f"Expected {expected_count} Open-Meteo district entries, got {type(om_res).__name__}"
+    for idx, item in enumerate(om_res):
+        if not isinstance(item, dict) or not isinstance(item.get("daily"), dict):
+            return False, f"Missing 'daily' block in Open-Meteo payload (entry {idx})"
+        dl = item["daily"]
+        times = dl.get("time")
+        precip = dl.get("precipitation_sum")
+        et0 = dl.get("et0_fao_evapotranspiration")
+        if not (isinstance(times, list) and isinstance(precip, list) and isinstance(et0, list)):
+            return False, f"Malformed daily arrays in Open-Meteo payload (entry {idx})"
+        if not (len(times) == len(precip) == len(et0) and len(times) > 0):
+            return False, f"Inconsistent daily array lengths in Open-Meteo payload (entry {idx})"
+        if today_iso not in times:
+            return False, f"Missing target date {today_iso} in Open-Meteo payload (latest: {times[-1]})"
+    return True, None
+
+
+def validate_previous_runs_payload(pr_res, expected_count: int) -> bool:
+    """Verify Open-Meteo Previous-Runs response structure before computing bias calibration."""
+    if not isinstance(pr_res, list) or len(pr_res) != expected_count:
+        return False
+    for item in pr_res:
+        if not isinstance(item, dict) or not isinstance(item.get("hourly"), dict):
+            return False
+        hr = item["hourly"]
+        t = hr.get("time")
+        p0 = hr.get("precipitation")
+        p1 = hr.get("precipitation_previous_day1")
+        if not (isinstance(t, list) and isinstance(p0, list) and isinstance(p1, list)):
+            return False
+        if not (len(t) == len(p0) == len(p1) and len(t) > 0):
+            return False
+    return True
+
+
+def _strict_sum(vals: list[float]) -> float:
+    if not vals or any(math.isnan(v) for v in vals):
+        return float("nan")
+    return float(sum(vals))
+
+
+def _window_sum(vals: list[float], min_valid_frac: float = 0.8) -> float:
+    if not vals:
+        return float("nan")
+    valid = [v for v in vals if not math.isnan(v)]
+    req = max(1, int(math.ceil(len(vals) * min_valid_frac)))
+    if len(valid) < req:
+        return float("nan")
+    return float(sum(valid))
+
+
 def compute_live_rain_windows(rains: list[float], t_idx: int) -> dict:
     """Compute model rolling rain sums (using full-day today at t_idx) and
     the strictly complete past-3-day sum [t_idx-3 : t_idx] for the pre-2025 rain check.
+    Missing values stay NaN (never coerced to 0.0).
     """
     r1 = rains[t_idx]
-    r2 = sum(rains[max(0, t_idx - 1):t_idx + 1])
-    r3 = sum(rains[max(0, t_idx - 2):t_idx + 1])
-    r7 = sum(rains[max(0, t_idx - 6):t_idx + 1])
-    r14 = sum(rains[max(0, t_idx - 13):t_idx + 1])
-    r30 = sum(rains[max(0, t_idx - 29):t_idx + 1])
-    r3_complete = sum(rains[max(0, t_idx - 3):t_idx])
-    f3 = sum(rains[t_idx + 1:t_idx + 4])
+    r2 = _strict_sum(rains[max(0, t_idx - 1):t_idx + 1])
+    r3 = _strict_sum(rains[max(0, t_idx - 2):t_idx + 1])
+    r7 = _window_sum(rains[max(0, t_idx - 6):t_idx + 1])
+    r14 = _window_sum(rains[max(0, t_idx - 13):t_idx + 1])
+    r30 = _window_sum(rains[max(0, t_idx - 29):t_idx + 1])
+    r3_complete = _strict_sum(rains[max(0, t_idx - 3):t_idx]) if t_idx >= 3 else float("nan")
+    fc_slice = rains[t_idx + 1:t_idx + 4]
+    f3 = _strict_sum(fc_slice) if len(fc_slice) == 3 else float("nan")
     return {
         "rain_1d": r1,
         "rain_2d_sum": r2,

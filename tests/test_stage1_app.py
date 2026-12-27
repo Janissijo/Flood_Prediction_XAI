@@ -1,5 +1,6 @@
 import glob
 import json
+import math
 import os
 import sys
 import unittest
@@ -10,7 +11,13 @@ BASE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if BASE not in sys.path:
     sys.path.insert(0, BASE)
 
-from live_helpers import compute_live_rain_windows, parse_gate_status
+from live_helpers import (
+    compute_live_rain_windows,
+    parse_float_series,
+    parse_gate_status,
+    validate_open_meteo_payload,
+    validate_previous_runs_payload,
+)
 
 
 class TestV01GateRemarks(unittest.TestCase):
@@ -61,6 +68,47 @@ class TestV02RainWindows(unittest.TestCase):
         # Rain-rule second check uses strictly the 3 complete days before today: 20 + 25 + 15 = 60 (< 70mm!)
         self.assertEqual(rw["rain_3d_complete"], 60.0)
         self.assertEqual(rw["forecast_rain_72h"], 60.0)
+
+
+class TestV07OpenMeteoGuards(unittest.TestCase):
+    def test_bad_payload_types_and_missing_today(self):
+        ok_err, msg_err = validate_open_meteo_payload({"error": True, "reason": "API limit"}, 14, "2026-12-27")
+        self.assertFalse(ok_err)
+        self.assertIn("API limit", msg_err)
+
+        ok_len, _ = validate_open_meteo_payload([], 14, "2026-12-27")
+        self.assertFalse(ok_len)
+
+        bad_date_payload = [{
+            "daily": {
+                "time": ["2026-12-25", "2026-12-26"],
+                "precipitation_sum": [1.0, 2.0],
+                "et0_fao_evapotranspiration": [3.0, 3.0],
+            }
+        }]
+        ok_dt, msg_dt = validate_open_meteo_payload(bad_date_payload, 1, "2026-12-27")
+        self.assertFalse(ok_dt)
+        self.assertIn("2026-12-27", msg_dt)
+
+        good_payload = [{
+            "daily": {
+                "time": ["2026-12-26", "2026-12-27"],
+                "precipitation_sum": [1.0, None],
+                "et0_fao_evapotranspiration": [3.0, 3.2],
+            }
+        }]
+        self.assertTrue(validate_open_meteo_payload(good_payload, 1, "2026-12-27")[0])
+        self.assertFalse(validate_previous_runs_payload({"error": True}, 14))
+
+    def test_null_rain_remains_nan_never_zero(self):
+        rains = parse_float_series([10.0, None, 20.0, 5.0, 1.0, 2.0, 3.0])
+        self.assertTrue(math.isnan(rains[1]))
+        rw = compute_live_rain_windows(rains, t_idx=3)
+        # d-2 (idx 1) is NaN so 3-day sums & 3-complete days must be NaN, never 0.0
+        self.assertTrue(math.isnan(rw["rain_3d_sum"]))
+        self.assertTrue(math.isnan(rw["rain_3d_complete"]))
+        self.assertEqual(rw["rain_1d"], 5.0)
+        self.assertEqual(rw["forecast_rain_72h"], 6.0)
 
 
 if __name__ == "__main__":

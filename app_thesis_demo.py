@@ -23,7 +23,13 @@ import shap
 import streamlit as st
 import xgboost as xgb
 
-from live_helpers import compute_live_rain_windows, parse_gate_status
+from live_helpers import (
+    compute_live_rain_windows,
+    parse_float_series,
+    parse_gate_status,
+    validate_open_meteo_payload,
+    validate_previous_runs_payload,
+)
 
 st.set_page_config(
     page_title="Kerala Flood & DDMA Decision Console",
@@ -432,10 +438,20 @@ def build_live_scored_frame(om_res, pr_res, dam_live, dists, norm_stats, topo_ma
     today_iso = now_ist.strftime("%Y-%m-%d")
     doy = now_ist.timetuple().tm_yday
 
+    ok_om, om_schema_err = validate_open_meteo_payload(om_res, len(dists), today_iso)
+    if not ok_om:
+        return None, {}, {}, {
+            "available": False,
+            "last_update": "Unavailable",
+            "age_hours": None,
+            "is_stale": True,
+            "om_error": om_schema_err,
+        }
+
     # Compute 14-day adaptive forecast bias multipliers per district + statewide blend
     pr_daily_by_dist = {}
     st_act, st_fc = 0.0, 0.0
-    if isinstance(pr_res, list) and len(pr_res) == len(dists):
+    if validate_previous_runs_payload(pr_res, len(dists)):
         for idx, dname in enumerate(dists):
             hr = pr_res[idx].get("hourly", {})
             df_h = pd.DataFrame({
@@ -448,7 +464,7 @@ def build_live_scored_frame(om_res, pr_res, dam_live, dists, norm_stats, topo_ma
                 pr_daily_by_dist[dname] = dd
                 st_act += float(dd["act"].tail(14).sum())
                 st_fc += float(dd["exp"].tail(14).sum())
-    state_ratio = float(np.clip((st_act + 50.0) / (st_fc + 50.0), 0.75, 2.35)) if pr_daily_by_dist else 1.0
+    state_ratio = float(np.clip((st_act + 50.0) / (st_fc + 50.0), 0.75, 2.35)) if pr_daily_by_dist else float("nan")
 
     dam_upd_str = str(dam_live.get("lastUpdate", "")).strip() if isinstance(dam_live, dict) else ""
     has_dams_list = isinstance(dam_live, dict) and isinstance(dam_live.get("dams"), list) and len(dam_live["dams"]) > 0
@@ -458,6 +474,7 @@ def build_live_scored_frame(om_res, pr_res, dam_live, dists, norm_stats, topo_ma
         "last_update": dam_upd_str if dam_upd_str else "Unavailable",
         "age_hours": round(dam_age_hours, 1) if dam_age_hours is not None else None,
         "is_stale": (not has_dams_list) or (dam_age_hours is None) or (dam_age_hours > 24.0),
+        "om_error": None,
     }
 
     # Aggregate latest KSEB dam metrics per district cleanly (keep model inputs unchanged)
@@ -536,9 +553,9 @@ def build_live_scored_frame(om_res, pr_res, dam_live, dists, norm_stats, topo_ma
     for idx, dname in enumerate(dists):
         dl = om_res[idx]["daily"]
         times = dl["time"]
-        t_idx = times.index(today_iso) if today_iso in times else max(0, len(times) - 4)
-        rains = [float(x or 0.0) for x in dl["precipitation_sum"]]
-        et0s = [float(x if x is not None else 3.5) for x in dl["et0_fao_evapotranspiration"]]
+        t_idx = times.index(today_iso)
+        rains = parse_float_series(dl["precipitation_sum"])
+        et0s = parse_float_series(dl["et0_fao_evapotranspiration"])
         rw = compute_live_rain_windows(rains, t_idx)
         r1 = rw["rain_1d"]
         r2 = rw["rain_2d_sum"]
@@ -548,17 +565,21 @@ def build_live_scored_frame(om_res, pr_res, dam_live, dists, norm_stats, topo_ma
         r30 = rw["rain_30d_sum"]
         r3_complete = rw["rain_3d_complete"]
         f3 = rw["forecast_rain_72h"]
-        if dname in pr_daily_by_dist:
+        rain_null_days = int(sum(pd.isna(x) for x in rains[:min(len(rains), t_idx + 4)]))
+        if dname in pr_daily_by_dist and pd.notna(state_ratio):
             dd_p = pr_daily_by_dist[dname].tail(14)
             d_ratio = float(np.clip((dd_p["act"].sum() + 10.0) / (dd_p["exp"].sum() + 10.0), 0.75, 2.50))
             bias_mult = round(0.5 * d_ratio + 0.5 * state_ratio, 3)
         else:
-            bias_mult = 1.0
-        cal_fc_daily = [
-            float(np.clip(rains[i] * bias_mult, 0.0, 350.0)) if rains[i] >= 0.15 else rains[i]
-            for i in range(t_idx + 1, min(len(rains), t_idx + 4))
-        ]
-        f3_cal = sum(cal_fc_daily)
+            bias_mult = float("nan")
+        if pd.notna(f3) and pd.notna(bias_mult):
+            cal_fc_daily = [
+                float(np.clip(rains[i] * bias_mult, 0.0, 350.0)) if rains[i] >= 0.15 else rains[i]
+                for i in range(t_idx + 1, min(len(rains), t_idx + 4))
+            ]
+            f3_cal = round(float(sum(cal_fc_daily)), 1)
+        else:
+            f3_cal = float("nan")
         ns = norm_stats[dname]
         tp = topo_map[dname]
 
@@ -571,18 +592,20 @@ def build_live_scored_frame(om_res, pr_res, dam_live, dists, norm_stats, topo_ma
         out_vals = [x["outflow"] for x in d_list if pd.notna(x["outflow"])]
         net_vals = [x["net"] for x in d_list if pd.notna(x["net"])]
 
+        et0_today = et0s[t_idx] if pd.notna(et0s[t_idx]) else 3.5
         rec = {
             "date": times[t_idx],
             "district": dname,
             "rain_1d": r1, "rain_2d_sum": r2, "rain_3d_sum": r3,
             "rain_3d_complete": r3_complete,
             "rain_7d_sum": r7, "rain_14d_sum": r14, "rain_30d_sum": r30,
-            "rain_burst_ratio": r3 / (r30 + 1.0),
-            "rain_zscore": (r1 - ns["rain_mean"]) / ns["rain_std"],
-            "water_balance_1d": r1 - et0s[t_idx],
+            "rain_burst_ratio": (r3 / (r30 + 1.0)) if (pd.notna(r3) and pd.notna(r30)) else float("nan"),
+            "rain_zscore": ((r1 - ns["rain_mean"]) / ns["rain_std"]) if pd.notna(r1) else float("nan"),
+            "water_balance_1d": (r1 - et0_today) if pd.notna(r1) else float("nan"),
             "forecast_rain_72h": f3,
-            "cal_forecast_rain_72h": round(f3_cal, 1),
+            "cal_forecast_rain_72h": f3_cal,
             "rain_bias_mult": bias_mult,
+            "rain_null_days": rain_null_days,
             "elevation": tp["elevation"], "slope": tp["slope"], "hand": tp["hand"], "twi": tp["twi"],
             "sin_doy": np.sin(2 * np.pi * doy / 365.25),
             "cos_doy": np.cos(2 * np.pi * doy / 365.25),
@@ -611,17 +634,20 @@ def build_live_scored_frame(om_res, pr_res, dam_live, dists, norm_stats, topo_ma
         for i in range(w_start, w_end):
             dt_i = times[i]
             if i < t_idx:
-                chart_rows.append({"date": dt_i, "rain_mm": rains[i], "series": "1. Past Complete Days (Observed)"})
+                if pd.notna(rains[i]):
+                    chart_rows.append({"date": dt_i, "rain_mm": rains[i], "series": "1. Past Complete Days (Observed)"})
                 if dt_i in exp_map:
                     chart_rows.append({"date": dt_i, "rain_mm": float(exp_map[dt_i]), "series": "2. Expected Yesterday (Raw)"})
             elif i == t_idx:
-                chart_rows.append({"date": dt_i, "rain_mm": rains[i], "series": "1b. Today (Observed + Forecast)"})
+                if pd.notna(rains[i]):
+                    chart_rows.append({"date": dt_i, "rain_mm": rains[i], "series": "1b. Today (Observed + Forecast)"})
                 if dt_i in exp_map:
                     chart_rows.append({"date": dt_i, "rain_mm": float(exp_map[dt_i]), "series": "2. Expected Yesterday (Raw)"})
-            else:
-                cal_v = float(np.clip(rains[i] * bias_mult, 0.0, 350.0)) if rains[i] >= 0.15 else rains[i]
+            elif pd.notna(rains[i]):
                 chart_rows.append({"date": dt_i, "rain_mm": rains[i], "series": "3. Raw Forecast (+72h)"})
-                chart_rows.append({"date": dt_i, "rain_mm": cal_v, "series": "4. Calibrated Expected (+72h)"})
+                if pd.notna(bias_mult):
+                    cal_v = float(np.clip(rains[i] * bias_mult, 0.0, 350.0)) if rains[i] >= 0.15 else rains[i]
+                    chart_rows.append({"date": dt_i, "rain_mm": cal_v, "series": "4. Calibrated Expected (+72h)"})
         fc_series[dname] = pd.DataFrame(chart_rows)
 
     df_live = pd.DataFrame(records)
@@ -756,14 +782,20 @@ with tab_map:
             gdacs_info = fetch_gdacs_nio_cyclones()
             if om_res is not None:
                 day_df, fc_series, dam_details, dam_meta = build_live_scored_frame(om_res, pr_res, dam_live, dists, norm_stats, topo_map, models, FEATURES_FULL)
-                status_label = f"Live ({day_df['date'].iloc[0]})"
-                dam_stamp = f"{dam_meta['last_update']}" if dam_meta["available"] else "Unavailable"
-                sensor_banner = f"Open-Meteo OK (14d adaptive rain active: {pr_res is not None}) | KSEB Dams: {dam_src} (Updated: {dam_stamp}) | CWC Rivers: Offline (Dropout Calibrated)"
-                if not dam_meta["available"]:
-                    st.warning("**KSEB dam data: Unavailable** — live and fallback snapshots failed; missing dam readings are not treated as normal or zero.")
-                elif dam_meta["is_stale"] or "fallback" in dam_src.lower():
-                    age_txt = f" (~{dam_meta['age_hours']:.0f}h old)" if dam_meta["age_hours"] is not None else ""
-                    st.warning(f"**Dam data may be stale (>24 hours old):** Latest KSEB dam timestamp is `{dam_meta['last_update']}`{age_txt} ({dam_src}). Verify current reservoir status directly with KSEB.")
+                if day_df is None:
+                    st.error(f"Open-Meteo live payload unavailable ({dam_meta.get('om_error', 'Malformed response')}). Switch back to Historical/2025 Replay or retry.")
+                else:
+                    status_label = f"Live ({day_df['date'].iloc[0]})"
+                    dam_stamp = f"{dam_meta['last_update']}" if dam_meta["available"] else "Unavailable"
+                    bias_ok = bool(day_df["rain_bias_mult"].notna().all())
+                    sensor_banner = f"Open-Meteo OK (14d adaptive rain active: {bias_ok}) | KSEB Dams: {dam_src} (Updated: {dam_stamp}) | CWC Rivers: Offline (Dropout Calibrated)"
+                    if int(day_df["rain_null_days"].sum()) > 0:
+                        st.warning("**Open-Meteo null rain detected:** Some daily rainfall values are missing (`unavailable`) and are preserved as `NaN` rather than zero.")
+                    if not dam_meta["available"]:
+                        st.warning("**KSEB dam data: Unavailable** — live and fallback snapshots failed; missing dam readings are not treated as normal or zero.")
+                    elif dam_meta["is_stale"] or "fallback" in dam_src.lower():
+                        age_txt = f" (~{dam_meta['age_hours']:.0f}h old)" if dam_meta["age_hours"] is not None else ""
+                        st.warning(f"**Dam data may be stale (>24 hours old):** Latest KSEB dam timestamp is `{dam_meta['last_update']}`{age_txt} ({dam_src}). Verify current reservoir status directly with KSEB.")
             else:
                 st.error(f"Open-Meteo live feed could not be reached ({om_err}). Switch back to Historical/2025 Replay or retry.")
         render_gdacs_cyclone_panel(gdacs_info, kerala_gj)
@@ -903,32 +935,51 @@ with tab_map:
                 c_g1.metric("24h Surge Risk", f"{row_d['prob_24h_pct']:.1f}%")
                 c_g2.metric("72h Surge Risk", f"{row_d['prob_72h_pct']:.1f}%")
                 if is_live:
-                    c_g3.metric(
-                        "72h Expected Rain",
-                        f"{float(row_d['cal_forecast_rain_72h']):.1f} mm",
-                        f"Raw {float(row_d['forecast_rain_72h']):.1f} mm ({float(row_d['rain_bias_mult']):.2f}x 14d bias)",
-                    )
+                    cal_f3 = row_d.get("cal_forecast_rain_72h", np.nan)
+                    raw_f3 = row_d.get("forecast_rain_72h", np.nan)
+                    b_mult = row_d.get("rain_bias_mult", np.nan)
+                    if pd.notna(cal_f3) and pd.notna(raw_f3) and pd.notna(b_mult):
+                        c_g3.metric(
+                            "72h Expected Rain",
+                            f"{float(cal_f3):.1f} mm",
+                            f"Raw {float(raw_f3):.1f} mm ({float(b_mult):.2f}x 14d bias)",
+                        )
+                    elif pd.notna(raw_f3):
+                        c_g3.metric("72h Expected Rain (Raw)", f"{float(raw_f3):.1f} mm", "14d bias calibration unavailable")
+                    else:
+                        c_g3.metric("72h Expected Rain", "Unavailable", "Missing forecast values")
                 elif pd.notna(row_d.get("dam_storage_pct_max", np.nan)):
                     c_g3.metric("KSEB Dam Storage", f"{float(row_d['dam_storage_pct_max']):.1f}%")
-                else:
+                elif pd.notna(row_d.get("rain_3d_sum", np.nan)):
                     c_g3.metric("3-Day Rain", f"{float(row_d['rain_3d_sum']):.1f} mm")
+                else:
+                    c_g3.metric("3-Day Rain", "Unavailable")
                 st.progress(float(np.clip(row_d["prob_y_surge_72h"], 0.0, 1.0)), text=f"72h River-Surge Risk Meter: {row_d['prob_72h_pct']:.1f}%")
                 st.markdown(f"**Action guidance:** {action_d}")
                 if is_live:
-                    r3_complete = float(row_d["rain_3d_complete"])
-                    r1_full = float(row_d["rain_1d"])
-                    chk_72 = "ABOVE 70 mm cutoff" if r3_complete >= 70.0 else "below 70 mm cutoff"
-                    chk_24 = "ABOVE 80 mm cutoff" if r3_complete >= 80.0 else "below 80 mm cutoff"
-                    msg_2nd = (
-                        f"**Second check (pre-2025 rain rule — does not change model alert):** "
-                        f"Last 3 complete days' observed rain is `{r3_complete:.1f} mm` "
-                        f"(72h rule `>=70 mm`: **{chk_72}**; 24h rule `>=80 mm`: **{chk_24}**). "
-                        f"Today's full-day rain (observed + forecast, used by model): `{r1_full:.1f} mm`."
-                    )
-                    if r3_complete >= 70.0:
-                        st.warning(msg_2nd)
+                    r3_complete = row_d.get("rain_3d_complete", np.nan)
+                    r1_full = row_d.get("rain_1d", np.nan)
+                    r1_txt = f"`{float(r1_full):.1f} mm`" if pd.notna(r1_full) else "**unavailable**"
+                    if pd.isna(r3_complete):
+                        st.warning(
+                            "**Second check (pre-2025 rain rule — does not change model alert):** "
+                            "Last 3 complete days' observed rain is **unavailable** (missing values in Open-Meteo feed; never treated as zero). "
+                            f"Today's full-day rain (observed + forecast, used by model): {r1_txt}."
+                        )
                     else:
-                        st.caption(msg_2nd)
+                        r3_val = float(r3_complete)
+                        chk_72 = "ABOVE 70 mm cutoff" if r3_val >= 70.0 else "below 70 mm cutoff"
+                        chk_24 = "ABOVE 80 mm cutoff" if r3_val >= 80.0 else "below 80 mm cutoff"
+                        msg_2nd = (
+                            f"**Second check (pre-2025 rain rule — does not change model alert):** "
+                            f"Last 3 complete days' observed rain is `{r3_val:.1f} mm` "
+                            f"(72h rule `>=70 mm`: **{chk_72}**; 24h rule `>=80 mm`: **{chk_24}**). "
+                            f"Today's full-day rain (observed + forecast, used by model): {r1_txt}."
+                        )
+                        if r3_val >= 70.0:
+                            st.warning(msg_2nd)
+                        else:
+                            st.caption(msg_2nd)
                 if is_live:
                     if not dam_meta["available"]:
                         st.warning("**KSEB dam status:** Unavailable (feed failed). Not all dams are covered; confirm directly with KSEB and Irrigation authorities.")
