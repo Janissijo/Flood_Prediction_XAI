@@ -155,20 +155,33 @@ def http_get_with_retry(
     raise last_exc
 
 
-def load_seen_keys(path: Path) -> set[str]:
+def load_station_time_index(path: Path) -> dict[tuple[str, str], str]:
+    """Load persisted (Station, Data Acquisition Time) -> raw_val mapping."""
     if not path.exists():
-        return set()
+        return {}
+    idx: dict[tuple[str, str], str] = {}
     with gzip.open(path, "rt", encoding="utf-8") as fh:
-        return {ln.strip() for ln in fh if ln.strip()}
+        for ln in fh:
+            ln = ln.rstrip("\n")
+            if not ln:
+                continue
+            parts = ln.split("\t", 2)
+            if len(parts) == 3:
+                idx[(parts[0], parts[1])] = parts[2]
+    return idx
 
 
-def write_seen_keys(path: Path, keys: set[str]) -> None:
+def write_station_time_index(path: Path, index: dict[tuple[str, str], str]) -> None:
+    """Persist (Station, Data Acquisition Time) -> raw_val atomically."""
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(path.suffix + ".tmp")
     with open(tmp, "wb") as raw_fh:
         with gzip.GzipFile(fileobj=raw_fh, mode="wb", mtime=0) as gz:
-            for k in sorted(keys):
-                gz.write((k + "\n").encode("utf-8"))
+            for (st, tm), val in sorted(index.items()):
+                st_c = st.replace("\t", " ").replace("\n", " ")
+                tm_c = tm.replace("\t", " ").replace("\n", " ")
+                val_c = val.replace("\t", " ").replace("\n", " ")
+                gz.write(f"{st_c}\t{tm_c}\t{val_c}\n".encode("utf-8"))
     tmp.replace(path)
 
 
@@ -532,19 +545,27 @@ def _fetch_nwdp_via_datastore(
 
 
 def _fetch_nwdp_via_csv_stream(session: requests.Session, url: str) -> pd.DataFrame:
-    """Stream full NWDP CSV to temp file and filter strictly to Kerala preserving raw strings."""
+    """Stream full NWDP CSV to temp file, verify Content-Length if supplied, and filter strictly to Kerala."""
     import tempfile
     last_exc: Exception | None = None
     tmp_csv_path: Path | None = None
     for attempt in range(2):
         try:
-            with session.get(url, headers=HEADERS, timeout=(20, 120), stream=True) as resp:
+            with session.get(url, headers=HEADERS, timeout=(20, 300), stream=True) as resp:
                 resp.raise_for_status()
+                cl_hdr = resp.headers.get("Content-Length") if hasattr(resp, "headers") and resp.headers else None
+                expected_len = int(cl_hdr) if (cl_hdr and str(cl_hdr).isdigit()) else None
+                bytes_read = 0
                 with tempfile.NamedTemporaryFile(delete=False, suffix=".csv") as tf:
                     tmp_csv_path = Path(tf.name)
                     for bchunk in resp.iter_content(chunk_size=1024 * 256):
                         if bchunk:
                             tf.write(bchunk)
+                            bytes_read += len(bchunk)
+                if expected_len is not None and bytes_read != expected_len:
+                    raise IOError(f"Truncated NWDP CSV download: received {bytes_read} of {expected_len} bytes")
+                if bytes_read == 0:
+                    raise IOError("Empty NWDP CSV response (0 bytes)")
             break
         except Exception as exc:
             last_exc = exc
@@ -576,6 +597,24 @@ def _fetch_nwdp_via_csv_stream(session: requests.Session, url: str) -> pd.DataFr
     return pd.concat(kl_chunks, ignore_index=True) if kl_chunks else pd.DataFrame()
 
 
+def _should_run_full_nwdp(now_ist: datetime, latest_hashes: dict[str, str], source: str, full_nwdp: bool) -> bool:
+    if full_nwdp:
+        return True
+    last_full_raw = latest_hashes.get(f"last_full_nwdp:{source}")
+    if not last_full_raw:
+        return True
+    try:
+        last_dt = datetime.fromisoformat(last_full_raw)
+        if last_dt.tzinfo is None:
+            last_dt = last_dt.replace(tzinfo=IST)
+    except ValueError:
+        return True
+    # Automatic weekly full sync on Sunday IST (if not already completed today) or after >=7 days
+    if now_ist.weekday() == 6 and last_dt.date() < now_ist.date():
+        return True
+    return (now_ist - last_dt).total_seconds() >= 7 * 86400 - 3600
+
+
 def collect_nwdp_source(
     session: requests.Session,
     data_dir: Path,
@@ -583,21 +622,26 @@ def collect_nwdp_source(
     now_utc: datetime,
     run_id: str,
     latest_hashes: dict[str, str],
+    full_nwdp: bool = False,
 ) -> dict[str, Any]:
-    """Check NWDP CWC resource via HEAD (ETag/Last-Modified), query CKAN datastore (or CSV fallback), filter to Kerala verbatim, and write unseen delta rows."""
+    """Collect NWDP CWC river records via fast 14-day datastore daily and full CSV weekly,
+    comparing by (Station, Data Acquisition Time) so late rows (>14d) and revised values are captured."""
     source = src_cfg["key"]
     stale_hours = float(src_cfg["stale_hours"])
     url = src_cfg["url"]
     resource_id = src_cfg.get("resource_id")
     now_ist = now_utc.astimezone(IST)
     today_ist = now_ist.strftime("%Y-%m-%d")
+    is_full_sync = _should_run_full_nwdp(now_ist, latest_hashes, source, full_nwdp)
     rec: dict[str, Any] = {
         "run_id": run_id,
         "fetched_at_utc": now_utc.isoformat(),
         "fetched_at_ist": now_ist.isoformat(),
         "source": source,
+        "sync_mode": "weekly_full_csv" if is_full_sync else "daily_14d",
         "status": "FAILED",
         "new_records": 0,
+        "revised_records": 0,
         "kerala_total_rows": 0,
         "min_obs_time": None,
         "max_obs_time": None,
@@ -609,19 +653,20 @@ def collect_nwdp_source(
     }
     try:
         head_sig = None
-        seen_path = data_dir / "state" / f"nwdp_seen_{source}.tsv.gz"
+        index_path = data_dir / "state" / f"nwdp_index_{source}.tsv.gz"
         try:
             hr = session.head(url, headers=HEADERS, timeout=(10, 20), allow_redirects=True)
-            if hr.status_code == 200:
-                etag = hr.headers.get("ETag", "").strip()
-                lmod = hr.headers.get("Last-Modified", "").strip()
-                clen = hr.headers.get("Content-Length", "").strip()
+            if hr.status_code == 200 and getattr(hr, "headers", None):
+                etag = str(hr.headers.get("ETag", "")).strip()
+                lmod = str(hr.headers.get("Last-Modified", "")).strip()
+                clen = str(hr.headers.get("Content-Length", "")).strip()
                 if etag or (lmod and clen):
                     head_sig = f"{etag}|{lmod}|{clen}"
         except Exception:
             head_sig = None
 
-        if head_sig and latest_hashes.get(f"head:{source}") == head_sig and seen_path.exists():
+        head_key = f"last_full_head:{source}" if is_full_sync else f"head:{source}"
+        if head_sig and latest_hashes.get(head_key) == head_sig and index_path.exists():
             prev_obs_raw = latest_hashes.get(f"obs:{source}")
             if prev_obs_raw:
                 prev_obs = json.loads(prev_obs_raw)
@@ -635,17 +680,22 @@ def collect_nwdp_source(
                     if age_h > stale_hours:
                         rec["is_stale"] = True
                         rec["stale_reason"] = f"Latest Kerala obs {rec['max_obs_time']} is {age_h:.1f}h old (>{stale_hours:.0f}h)"
+            if is_full_sync:
+                latest_hashes[f"last_full_nwdp:{source}"] = now_ist.isoformat()
             rec["status"] = "STALE_UNCHANGED" if rec["is_stale"] else "UNCHANGED_SKIPPED"
             return rec
 
         df_kl = pd.DataFrame()
-        if resource_id:
-            try:
-                df_kl = _fetch_nwdp_via_datastore(session, resource_id, now_ist, lookback_days=14)
-            except Exception:
-                df_kl = pd.DataFrame()
-        if len(df_kl) == 0:
+        if is_full_sync:
             df_kl = _fetch_nwdp_via_csv_stream(session, url)
+        else:
+            if resource_id:
+                try:
+                    df_kl = _fetch_nwdp_via_datastore(session, resource_id, now_ist, lookback_days=14)
+                except Exception:
+                    df_kl = pd.DataFrame()
+            if len(df_kl) == 0:
+                df_kl = _fetch_nwdp_via_csv_stream(session, url)
 
         if len(df_kl) == 0:
             rec["kerala_total_rows"] = 0
@@ -677,49 +727,66 @@ def collect_nwdp_source(
             rec["is_stale"] = True
             rec["stale_reason"] = f"No rows with populated {val_col!r} in {source}"
 
-        seen = load_seen_keys(seen_path)
+        st_time_index = load_station_time_index(index_path)
 
-        keys = [
-            hashlib.sha256(f"{st}|{tm}|{val}".encode("utf-8")).hexdigest()[:24]
-            for st, tm, val in zip(df_kl["Station"], df_kl["Data Acquisition Time"], df_kl[val_col])
-        ]
-        # Guard against duplicates even within the same upstream batch
         keep_mask = []
-        new_keys = []
-        batch_seen = set()
-        for k in keys:
-            if k in seen or k in batch_seen:
-                keep_mask.append(False)
-            else:
+        change_types = []
+        n_new = 0
+        n_rev = 0
+        pending_updates: dict[tuple[str, str], str] = {}
+        for st_raw, tm_raw, val_raw in zip(df_kl["Station"], df_kl["Data Acquisition Time"], df_kl[val_col]):
+            key = (str(st_raw).strip(), str(tm_raw).strip())
+            v_str = str(val_raw)
+            cur_known = pending_updates.get(key, st_time_index.get(key))
+            if cur_known is None:
                 keep_mask.append(True)
-                batch_seen.add(k)
-                new_keys.append(k)
+                change_types.append("new")
+                pending_updates[key] = v_str
+                n_new += 1
+            elif cur_known != v_str:
+                keep_mask.append(True)
+                change_types.append("revision")
+                pending_updates[key] = v_str
+                n_rev += 1
+            else:
+                keep_mask.append(False)
 
-        df_new = df_kl[keep_mask].copy()
+        df_delta = df_kl[keep_mask].copy()
+        if len(df_delta) > 0:
+            df_delta["_collector_change_type"] = change_types
+            snap_path = unique_path(data_dir / "snapshots" / "nwdp_river" / source / today_ist, f"{source}_{run_id}", ".csv.gz")
+            csv_bytes = df_delta.to_csv(index=False).encode("utf-8")
+            with open(snap_path, "xb") as raw_fh:
+                with gzip.GzipFile(fileobj=raw_fh, mode="wb", mtime=0) as gz:
+                    gz.write(csv_bytes)
+
+            st_time_index.update(pending_updates)
+            write_station_time_index(index_path, st_time_index)
+            rec["snapshot_path"] = str(snap_path.relative_to(data_dir)).replace("\\", "/")
+
         if head_sig:
             latest_hashes[f"head:{source}"] = head_sig
-            latest_hashes[f"obs:{source}"] = json.dumps({
-                "min_obs_time": rec["min_obs_time"],
-                "max_obs_time": rec["max_obs_time"],
-                "kerala_total_rows": rec["kerala_total_rows"],
-            })
+            if is_full_sync:
+                latest_hashes[f"last_full_head:{source}"] = head_sig
+        else:
+            latest_hashes.pop(f"head:{source}", None)
+            if is_full_sync:
+                latest_hashes.pop(f"last_full_head:{source}", None)
 
-        if len(df_new) == 0:
+        if is_full_sync:
+            latest_hashes[f"last_full_nwdp:{source}"] = now_ist.isoformat()
+        latest_hashes[f"obs:{source}"] = json.dumps({
+            "min_obs_time": rec["min_obs_time"],
+            "max_obs_time": rec["max_obs_time"],
+            "kerala_total_rows": rec["kerala_total_rows"],
+        })
+
+        rec["new_records"] = len(df_delta)
+        rec["revised_records"] = n_rev
+        if len(df_delta) == 0:
             rec["status"] = "STALE_UNCHANGED" if rec["is_stale"] else "UNCHANGED_SKIPPED"
-            return rec
-
-        snap_path = unique_path(data_dir / "snapshots" / "nwdp_river" / source / today_ist, f"{source}_{run_id}", ".csv.gz")
-        csv_bytes = df_new.to_csv(index=False).encode("utf-8")
-        with open(snap_path, "xb") as raw_fh:
-            with gzip.GzipFile(fileobj=raw_fh, mode="wb", mtime=0) as gz:
-                gz.write(csv_bytes)
-
-        seen.update(new_keys)
-        write_seen_keys(seen_path, seen)
-
-        rec["snapshot_path"] = str(snap_path.relative_to(data_dir)).replace("\\", "/")
-        rec["new_records"] = len(df_new)
-        rec["status"] = "STALE" if rec["is_stale"] else "OK"
+        else:
+            rec["status"] = "STALE" if rec["is_stale"] else "OK"
     except Exception as exc:
         rec["status"] = "FAILED"
         rec["error"] = f"{type(exc).__name__}: {exc}"
@@ -733,6 +800,7 @@ def run_collection(
     skip_nwdp: bool = False,
     stale_hours_kseb: float = 36.0,
     now_utc: datetime | None = None,
+    full_nwdp: bool = False,
 ) -> tuple[list[dict[str, Any]], int]:
     """Run all daily collection steps without letting one failing feed block the others."""
     now_utc = now_utc or datetime.now(timezone.utc)
@@ -760,7 +828,7 @@ def run_collection(
 
         if not skip_nwdp:
             for src_cfg in NWDP_CWC_SOURCES:
-                rec_nv = collect_nwdp_source(session, data_dir, src_cfg, now_utc, run_id, latest_hashes)
+                rec_nv = collect_nwdp_source(session, data_dir, src_cfg, now_utc, run_id, latest_hashes, full_nwdp=full_nwdp)
                 append_log_record(log_path, rec_nv)
                 results.append(rec_nv)
 
@@ -775,6 +843,7 @@ def main() -> int:
     parser.add_argument("--centroids", type=Path, default=DEFAULT_CENTROIDS, help="Path to district centroids JSON.")
     parser.add_argument("--no-archive", action="store_true", help="Skip separate Open-Meteo archive fetch.")
     parser.add_argument("--skip-nwdp", action="store_true", help="Skip NWDP CWC river CSV fetches.")
+    parser.add_argument("--full-nwdp", action="store_true", help="Force full NWDP CSV download instead of 14-day datastore lookback.")
     parser.add_argument("--stale-hours-kseb", type=float, default=36.0, help="Staleness cutoff for KSEB dam readings.")
     args = parser.parse_args()
 
@@ -784,12 +853,13 @@ def main() -> int:
         include_archive=not args.no_archive,
         skip_nwdp=args.skip_nwdp,
         stale_hours_kseb=args.stale_hours_kseb,
+        full_nwdp=args.full_nwdp,
     )
     for r in results:
         print(
-            f"[{r['status']}] {r['source']} | new={r['new_records']} | "
-            f"obs={r['min_obs_time']}..{r['max_obs_time']} | age_h={r['age_hours']} | "
-            f"stale={r['stale_reason']} | err={r['error']}",
+            f"[{r['status']}] {r['source']} | mode={r.get('sync_mode', '-')} | new={r['new_records']} | "
+            f"rev={r.get('revised_records', 0)} | obs={r['min_obs_time']}..{r['max_obs_time']} | "
+            f"age_h={r['age_hours']} | stale={r['stale_reason']} | err={r['error']}",
             flush=True,
         )
     return rc
