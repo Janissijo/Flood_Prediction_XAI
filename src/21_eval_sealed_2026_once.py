@@ -117,6 +117,10 @@ def evaluate_predictions(df_sub, target_col, prob_score, th_alert, label, binary
 
 
 def main():
+    out_csv = os.path.join(OUT_TBL, "stage3_sealed_2026.csv")
+    if os.path.exists(out_csv):
+        raise FileExistsError(f"Refusing to overwrite existing sealed 2026 results file: {out_csv}")
+
     df_all = pd.read_parquet(os.path.join(STAGE3_DIR, "stage3_unified_2018_2026.parquet"))
     df_26 = df_all[df_all["year"] == 2026].copy()
 
@@ -164,7 +168,11 @@ def main():
         rows.append(evaluate_predictions(ev_df, target, p21_miss, pm["platt_missing"]["th"], "Recomputed Phase 2.1 (River-Missing)"))
 
         riv_bin = ev_df["is_river_surge_today"].astype(int).to_numpy()
-        rows.append(evaluate_predictions(ev_df, target, riv_bin.astype(float), 0.5, "Rule: Today River Z>=2", binary_pred=riv_bin))
+        rows.append(evaluate_predictions(ev_df, target, riv_bin.astype(float), 0.5, "Rule: Persistence (Today Surge bin)", binary_pred=riv_bin))
+
+        rv_cont = np.maximum(ev_df["river_q_z_max"].fillna(-5.0).to_numpy(), ev_df["river_rwl_z_max"].fillna(-5.0).to_numpy())
+        rows.append(evaluate_predictions(ev_df, target, rv_cont, 2.0, "Rule: Today River Z>=2 (cont AP, Z>=2 bin)", binary_pred=(rv_cont >= 2.0).astype(int)))
+        rows.append(evaluate_predictions(ev_df, target, rv_cont, 2.0, "Rule: Today River Z (cont AP, surge bin)", binary_pred=riv_bin))
 
         rcut = 80.0 if "24" in target else 70.0
         rain_val = ev_df["rain_3d_sum"].to_numpy()
@@ -173,33 +181,37 @@ def main():
         rows.append(evaluate_predictions(ev_df, target, rain_val, rcut, f"Rule: Rain 3d >= {int(rcut)}mm (cont AP)", binary_pred=rain_bin))
 
     res_df = pd.DataFrame(rows)
-    out_csv = os.path.join(OUT_TBL, "stage3_sealed_2026.csv")
     res_df.to_csv(out_csv, index=False)
     print("\n=== SEALED 2026 RESULTS ===")
-    print(res_df[["target", "model", "n_pos", "n_events", "th_alert", "AP", "ROC_AUC", "F1", "Precision", "Recall", "Event_Recall", "Onset_Recall", "Onset_Prec", "TP", "FP", "FN"]].to_string(index=False))
+    cols_print = ["target", "model", "n_pos", "n_events", "th_alert", "AP", "ROC_AUC", "F1", "Precision", "Recall", "events_caught", "Event_Recall", "Onset_Recall", "Onset_Prec", "TP", "FP", "FN", "FPR"]
+    print(res_df[cols_print].to_string(index=False))
 
     print("\n=== PRE-COMMITTED 'BETTER' VERDICT ON SEALED 2026 ===")
     for target in ["y_surge_24h", "y_surge_72h"]:
         sub = res_df[res_df["target"] == target].set_index("model")
         wr_name = [n for n in sub.index if n.startswith("Stage3 With-River")][0]
         nr_name = [n for n in sub.index if n.startswith("Stage3 No-River")][0]
+        riv_pers = "Rule: Persistence (Today Surge bin)"
+        riv_cont = "Rule: Today River Z>=2 (cont AP, Z>=2 bin)"
+        p21_wr = "Recomputed Phase 2.1 (With-River)"
+        p21_nr = "Recomputed Phase 2.1 (River-Missing)"
         rcut = 80 if "24" in target else 70
         rain_bin_m = f"Rule: Rain 3d >= {rcut}mm (bin)"
         rain_cont_m = f"Rule: Rain 3d >= {rcut}mm (cont AP)"
 
         wr_pass = (
-            sub.loc[wr_name, "AP"] >= max(sub.loc["Rule: Today River Z>=2", "AP"], sub.loc["Recomputed Phase 2.1 (With-River)", "AP"]) + 0.020
-            and sub.loc[wr_name, "F1"] > sub.loc["Recomputed Phase 2.1 (With-River)", "F1"]
+            sub.loc[wr_name, "AP"] >= max(sub.loc[riv_cont, "AP"], sub.loc[riv_pers, "AP"], sub.loc[p21_wr, "AP"]) + 0.020
+            and sub.loc[wr_name, "F1"] > max(sub.loc[riv_cont, "F1"], sub.loc[riv_pers, "F1"], sub.loc[p21_wr, "F1"])
             and sub.loc[wr_name, "Onset_Recall"] >= 0.05
             and sub.loc[wr_name, "Precision"] >= 0.25
             and sub.loc[wr_name, "FPR"] <= 0.05
         )
         nr_pass = (
-            sub.loc[nr_name, "AP"] >= max(sub.loc[rain_cont_m, "AP"], sub.loc[rain_bin_m, "AP"], sub.loc["Recomputed Phase 2.1 (River-Missing)", "AP"]) + 0.020
+            sub.loc[nr_name, "AP"] >= max(sub.loc[rain_cont_m, "AP"], sub.loc[rain_bin_m, "AP"], sub.loc[p21_nr, "AP"]) + 0.020
             and sub.loc[nr_name, "F1"] > sub.loc[rain_bin_m, "F1"]
             and sub.loc[nr_name, "FP"] <= sub.loc[rain_bin_m, "FP"]
         )
-        print(f"  {target} With-River BETTER? {wr_pass} | No-River BETTER? {nr_pass}")
+        print(f"  {target} With-River BETTER? {wr_pass} | No-River BETTER? {nr_pass} | BOTH? {wr_pass and nr_pass}")
 
 
 if __name__ == "__main__":

@@ -102,19 +102,25 @@ All candidates use fixed XGBoost regularization (`n_estimators=220, max_depth=4,
 - **Event Recall:** Fraction of separate target spells during which the model triggers `>= Alert` on at least one day of the spell (or inside `[t_start - 1, t_end]` for lead predictions).
 
 ### Comparators (All Recomputed on Stage 3 `031 + 009 + 015` Targets)
+> **Post-2025-Dev Amendment (without touching any model, feature, `2024` threshold, or sealed `2026`):** After inspecting the `2025` dev check, it was found that Section 5 originally specified `Today River Rule` only as the binary `is_river_surge_today == 1` flag (`AP = 0.4283` / `0.3728`), whereas Phase 2.1 (`src/15#L206`) scored the continuous max river z-score (`max(river_q_z_max, river_rwl_z_max)`). Both versions are now reported side-by-side (`2024`, `2025`, and one-shot `2026`), and the `With-River` superiority bar explicitly requires beating the **continuous** river z-score comparator.
+
 1. **Recomputed `Phase 2.1` frozen model** (scored on the updated features/targets in both River-Present and River-Missing routing).
-2. **`Today River Rule`:** Binary `is_river_surge_today == 1` persistence predictor.
+2. **`Today River Rule` (both versions reported):**
+   - **Continuous River Z-Score (`src/15#L206` comparator):** `max(river_q_z_max.fillna(-5), river_rwl_z_max.fillna(-5))` for ranking (`AP` / `ROC_AUC`), paired with threshold `>= 2.0` (`Rule: Today River Z>=2 (cont AP, Z>=2 bin)`).
+   - **Binary Persistence Flag:** `is_river_surge_today == 1` used as both score and trigger (`Rule: Persistence (Today Surge bin)`), plus continuous score paired with the exact surge trigger (`Rule: Today River Z (cont AP, surge bin)`).
 3. **`Rain 3d Rule`:** Pre-2025 `rain_3d_sum >= 80 mm` (`24h`) / `>= 70 mm` (`72h`) threshold rule, plus continuous `rain_3d_sum` AP.
 
 ### Pre-Committed Definition of "Better" (Evaluated on Sealed `2026` Only Once Approved)
 For each horizon (`24h` and `72h`), a frozen Stage 3 model is declared **better** than its comparators **ONLY IF all criteria hold simultaneously**:
 
-- **With-River Model vs `Today River Rule` and Recomputed `Phase 2.1 (With-River)`:**
-  1. `AP >= max(AP(Today River Rule), AP(Recomputed Phase 2.1 With-River)) + 0.020`, AND
-  2. At its frozen `2024` Alert threshold, achieves **strictly higher F1** than Recomputed `Phase 2.1 (With-River)` AND achieves **`>= +5.0` percentage points higher New-Onset Recall** (`is_river_surge_today == 0` days where next `24h`/`72h` surges) than `Today River Rule` (`0%` by definition), while maintaining `Precision >= 0.25` and `FPR <= 5.0%`.
+- **With-River Model vs Continuous & Binary `Today River Rule` and Recomputed `Phase 2.1 (With-River)`:**
+  1. `AP >= max(AP(Today River Continuous Z), AP(Persistence bin), AP(Recomputed Phase 2.1 With-River)) + 0.020`, AND
+  2. At its frozen `2024` Alert threshold, achieves **strictly higher F1** than ALL three river comparators (`Rule: Today River Z>=2`, `Rule: Persistence bin`, and `Recomputed Phase 2.1 With-River`), AND achieves **`>= +5.0` percentage points higher New-Onset Recall** (`is_river_surge_today == 0` days) than `Persistence (bin)` (`0%` by definition), while maintaining `Precision >= 0.25` and `FPR <= 5.0%`.
 
 - **No-River Model vs `Rain 3d Rule` and Recomputed `Phase 2.1 (No-River)`:**
   1. `AP >= max(AP(Rain 3d continuous & binary), AP(Recomputed Phase 2.1 No-River)) + 0.020`, AND
   2. At its frozen `2024` Alert threshold, achieves **strictly higher F1** than the binary `Rain 3d Rule` (`>= 80 mm` for `24h`; `>= 70 mm` for `72h`) without producing more false-positive district-days than that binary rule.
+
+- **Overall System Claim:** Both branches are judged separately; the live-capable `No-River` branch must not be described as "better overall" unless it independently satisfies its `No-River` F1 and AP criteria against the simple rain rule.
 
 If any criterion is not met on `2026`, Stage 3 must candidly report the failure and retain/recommend the simpler baseline.
