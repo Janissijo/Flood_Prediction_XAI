@@ -182,3 +182,46 @@ def select_latest_dam_record(rows) -> dict:
 def find_missing_mapped_dams(feed_dam_names: set[str], dam_name_to_dist: dict[str, list[str]]) -> list[str]:
     """Return sorted mapped KSEB dams missing from the current live feed."""
     return sorted(d for d in dam_name_to_dist if d not in feed_dam_names)
+
+
+def compute_dashboard_metrics(df_all: pd.DataFrame, t_s25: pd.DataFrame, t_on25: pd.DataFrame, t_rain_seas: pd.DataFrame) -> dict:
+    """Compute Tab 2 and Tab 3 headline KPI values dynamically from verified CSVs and scored parquet."""
+    def _pick(df_t, target_sub, model_sub, split_sub):
+        sub = df_t[
+            df_t["target"].str.contains(target_sub, regex=False)
+            & df_t["model"].str.contains(model_sub, regex=False)
+            & df_t["split"].str.contains(split_sub, regex=False)
+        ]
+        return sub.iloc[0]
+
+    r24_p = _pick(t_s25, "Next-24h", "5. Frozen River-Dropout", "Present")
+    r72_p = _pick(t_s25, "Next-72h", "5. Frozen River-Dropout", "Present")
+    r24_m = _pick(t_s25, "Next-24h", "5. Frozen River-Dropout", "Missing")
+    r72_m = _pick(t_s25, "Next-72h", "5. Frozen River-Dropout", "Missing")
+    nd24 = _pick(t_s25, "Next-24h", "4. No-Dropout", "Missing")
+    nd72 = _pick(t_s25, "Next-72h", "4. No-Dropout", "Missing")
+    on72_p = _pick(t_on25, "Next-72h", "5. Frozen River-Dropout", "Present")
+    on72_m = _pick(t_on25, "Next-72h", "5. Frozen River-Dropout", "Missing")
+
+    sub_25 = df_all[(df_all["year"] == 2025) & df_all["y_surge_72h"].notna()]
+    p72 = sub_25["prob_y_surge_72h"].values
+    y72 = sub_25["y_surge_72h"].astype(float).values
+    norm_rate = float(y72[p72 < 0.15].mean() * 100.0) if (p72 < 0.15).any() else float("nan")
+    crit_rate = float(y72[p72 >= 0.60].mean() * 100.0) if (p72 >= 0.60).any() else float("nan")
+
+    def _rain_row(lead_sub, method_sub):
+        return t_rain_seas[
+            (t_rain_seas["season"] == "0. ALL SEASONS (2025)")
+            & t_rain_seas["lead"].str.contains(lead_sub, regex=False)
+            & t_rain_seas["method"].str.contains(method_sub, regex=False)
+        ].iloc[0]
+
+    return {
+        "r24_p": r24_p, "r72_p": r72_p, "r24_m": r24_m, "r72_m": r72_m,
+        "nd24": nd24, "nd72": nd72, "on72_p": on72_p, "on72_m": on72_m,
+        "norm_rate": norm_rate, "crit_rate": crit_rate,
+        "rain72_raw": _rain_row("Next-72h", "Raw Open-Meteo"),
+        "rain72_adp": _rain_row("Next-72h", "14d Adaptive"),
+        "rain24_raw": _rain_row("Lead +1d", "Raw Open-Meteo"),
+        "rain24_adp": _rain_row("Lead +1d", "14d Adaptive"),
+    }

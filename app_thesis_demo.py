@@ -24,6 +24,7 @@ import streamlit as st
 import xgboost as xgb
 
 from live_helpers import (
+    compute_dashboard_metrics,
     compute_live_rain_windows,
     find_missing_mapped_dams,
     parse_float_series,
@@ -139,7 +140,7 @@ def load_models(cache_ver: str):
     with open(os.path.join(MOD_DIR, "phase2_1_calibration.json"), encoding="utf-8") as f:
         cal = json.load(f)
     models = {}
-    for key in ["y_surge_24h", "y_surge_72h", "y_hazard_72h"]:
+    for key in ["y_surge_24h", "y_surge_72h"]:
         clf = xgb.XGBClassifier()
         clf.load_model(os.path.join(MOD_DIR, cal[key]["model_file"]))
         models[key] = (clf, cal[key])
@@ -736,6 +737,7 @@ def render_shap_chart(sv: np.ndarray, feats: list[str], title_txt: str, live_mod
 CACHE_VER = "phase2_2_rain_v1"
 models, explainer, FEATURES_FULL = load_models(CACHE_VER)
 df_all, centroids, norm_stats, kerala_gj, sensors_map, topo_map, t_s25, t_on25, t_v22, t_shap, t_corr, t_pat, t_shifts, t_rain_seas, t_kseb_rain = load_assets(CACHE_VER)
+dash_kpi = compute_dashboard_metrics(df_all, t_s25, t_on25, t_rain_seas)
 
 st.title("Kerala River Flood & DDMA Decision Console", anchor=False)
 st.caption("Simple map-first early-warning tool for gauge-defined river surges (`CWC Q >= +2.0 sigma` or rain-confirmed `RWL >= +2.5 sigma`).")
@@ -1116,7 +1118,7 @@ with tab_map:
             if not is_live:
                 cols_show.extend(["river_rwl_z_max", "river_q_z_max"])
             else:
-                cols_show.append("forecast_rain_72h")
+                cols_show.extend(["rain_3d_complete", "cal_forecast_rain_72h", "forecast_rain_72h", "rain_bias_mult"])
             st.dataframe(day_df[cols_show].round(2), hide_index=True, width="stretch")
 
 # =====================================================================
@@ -1188,9 +1190,23 @@ with tab_patterns:
         "Causal 14-day adaptive bias calibration uses the past 14 days of realized-vs-forecast runs to remove seasonal drift automatically."
     )
     with st.container(horizontal=True):
-        st.metric("Next-72h Expected Rain Bias (2025)", "27.6 vs 27.7 mm (-0.4%)", "Raw was 16.8 mm (-39.5%)")
-        st.metric("Heavy >=50mm / 72h Hit Rate", "59.8% (CSI 0.479)", "Up from 35.7% (CSI 0.324) raw")
-        st.metric("All-Year 24h Correlation (r)", "0.775 (MAE 5.55 mm)", "Up from 0.740 (MAE 5.64 mm)")
+        r72_r, r72_a = dash_kpi["rain72_raw"], dash_kpi["rain72_adp"]
+        r24_r, r24_a = dash_kpi["rain24_raw"], dash_kpi["rain24_adp"]
+        st.metric(
+            "Next-72h Expected Rain Bias (2025)",
+            f"{r72_a['pred_mean']:.1f} vs {r72_a['actual_mean']:.1f} mm ({r72_a['bias_pct']:+.1f}%)",
+            f"Raw was {r72_r['pred_mean']:.1f} mm ({r72_r['bias_pct']:+.1f}%)",
+        )
+        st.metric(
+            "Heavy >=50mm / 72h Hit Rate",
+            f"{r72_a['heavy_hit_rate']*100:.1f}% (CSI {r72_a['heavy_csi']:.3f})",
+            f"Up from {r72_r['heavy_hit_rate']*100:.1f}% (CSI {r72_r['heavy_csi']:.3f}) raw",
+        )
+        st.metric(
+            "All-Year 24h Correlation (r)",
+            f"{r24_a['pearson_r']:.3f} (MAE {r24_a['mae']:.2f} mm)",
+            f"Raw {r24_r['pearson_r']:.3f} (MAE {r24_r['mae']:.2f} mm)",
+        )
 
     r_col1, r_col2 = st.columns(2)
     with r_col1:
@@ -1234,10 +1250,26 @@ with tab_audit:
     st.caption("All features, extended KSEB dam variables, and dual Platt calibrators were frozen on **2022 only**, then tested **once** on sealed **2025** (`5,110` rows).")
 
     with st.container(horizontal=True):
-        st.metric("Sealed 2025 River-Present AP (24h / 72h)", "0.612 / 0.577", "ROC-AUC: 0.954 / 0.920")
-        st.metric("Sealed 2025 River-Missing AP (24h / 72h)", "0.299 / 0.387", "Up from 0.165 / 0.298 (No-Dropout)")
-        st.metric("72h New-Onset Surge Recall / Prec", "31.3% / 40.3%", "31.7% / 28.8% when rivers missing")
-        st.metric("2025 Tier Event Separation (72h)", "3.0% -> 72.4%", "Normal vs Critical (River Present)")
+        st.metric(
+            "Sealed 2025 River-Present AP (24h / 72h)",
+            f"{dash_kpi['r24_p']['pr_auc']:.3f} / {dash_kpi['r72_p']['pr_auc']:.3f}",
+            f"ROC-AUC: {dash_kpi['r24_p']['roc_auc']:.3f} / {dash_kpi['r72_p']['roc_auc']:.3f}",
+        )
+        st.metric(
+            "Sealed 2025 River-Missing AP (24h / 72h)",
+            f"{dash_kpi['r24_m']['pr_auc']:.3f} / {dash_kpi['r72_m']['pr_auc']:.3f}",
+            f"Up from {dash_kpi['nd24']['pr_auc']:.3f} / {dash_kpi['nd72']['pr_auc']:.3f} (No-Dropout)",
+        )
+        st.metric(
+            "72h New-Onset Surge Recall / Prec",
+            f"{dash_kpi['on72_p']['recall']*100:.1f}% / {dash_kpi['on72_p']['precision']*100:.1f}%",
+            f"{dash_kpi['on72_m']['recall']*100:.1f}% / {dash_kpi['on72_m']['precision']*100:.1f}% when rivers missing",
+        )
+        st.metric(
+            "2025 Tier Event Separation (72h)",
+            f"{dash_kpi['norm_rate']:.1f}% -> {dash_kpi['crit_rate']:.1f}%",
+            "Normal vs Critical (2025 Routed)",
+        )
 
     fig1, fig2 = st.columns(2)
     with fig1:

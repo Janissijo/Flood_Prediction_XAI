@@ -12,6 +12,7 @@ if BASE not in sys.path:
     sys.path.insert(0, BASE)
 
 from live_helpers import (
+    compute_dashboard_metrics,
     compute_live_rain_windows,
     find_missing_mapped_dams,
     parse_float_series,
@@ -137,6 +138,20 @@ class TestV11DamSortingAndMissing(unittest.TestCase):
         }
         missing = find_missing_mapped_dams(feed_names, dam_map)
         self.assertEqual(missing, ["Chenkulam"])
+
+
+class TestV12DashboardKPIs(unittest.TestCase):
+    def test_dynamic_kpis_match_data_files(self):
+        import pandas as pd
+        df_all = pd.read_parquet(os.path.join(BASE, "Data", "phase2_1_scored_2018_2025.parquet"))
+        t_s25 = pd.read_csv(os.path.join(BASE, "outputs", "tables", "phase2_1_sealed_2025.csv"))
+        t_on25 = pd.read_csv(os.path.join(BASE, "outputs", "tables", "phase2_1_onset_2025.csv"))
+        t_rain = pd.read_csv(os.path.join(BASE, "outputs", "tables", "phase2_2_rain_seasonal_eval_2025.csv"))
+        kpi = compute_dashboard_metrics(df_all, t_s25, t_on25, t_rain)
+        self.assertAlmostEqual(float(kpi["r24_p"]["pr_auc"]), 0.612, places=3)
+        self.assertAlmostEqual(float(kpi["r72_m"]["pr_auc"]), 0.3872, places=4)
+        self.assertAlmostEqual(kpi["norm_rate"], 2.9557, places=2)
+        self.assertAlmostEqual(kpi["crit_rate"], 71.6418, places=2)
 
 
 if __name__ == "__main__":
