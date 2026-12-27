@@ -35,6 +35,7 @@ from live_helpers import (
     select_latest_dam_record,
     validate_open_meteo_payload,
     validate_previous_runs_payload,
+    write_live_prediction_log,
 )
 
 st.set_page_config(
@@ -700,7 +701,6 @@ def build_live_scored_frame(om_res, pr_res, dam_live, dists, norm_stats, topo_ma
 
     # Safe local prediction audit log
     try:
-        os.makedirs(LOG_DIR, exist_ok=True)
         log_path = os.path.join(LOG_DIR, "live_predictions_log.csv")
         snap = build_live_log_snapshot(
             df_live,
@@ -709,12 +709,7 @@ def build_live_scored_frame(om_res, pr_res, dam_live, dists, norm_stats, topo_ma
             models["y_surge_24h"][1]["platt_missing"],
             models["y_surge_72h"][1]["platt_missing"],
         )
-        if os.path.exists(log_path):
-            old_log = pd.read_csv(log_path)
-            merged = pd.concat([old_log, snap], ignore_index=True).drop_duplicates(["date", "district"], keep="last")
-            merged.to_csv(log_path, index=False)
-        else:
-            snap.to_csv(log_path, index=False)
+        write_live_prediction_log(log_path, snap)
     except Exception:
         pass
 

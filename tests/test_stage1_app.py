@@ -23,6 +23,7 @@ from live_helpers import (
     select_latest_dam_record,
     validate_open_meteo_payload,
     validate_previous_runs_payload,
+    write_live_prediction_log,
 )
 
 
@@ -183,6 +184,66 @@ class TestV15AuditLogging(unittest.TestCase):
         self.assertEqual(snap.loc[0, "rain_bias_mult"], 1.25)
         self.assertEqual(snap.loc[0, "platt_72h_coef"], 1.26)
         self.assertEqual(snap.loc[0, "missing_feed_dams"], "Chenkulam")
+
+    def test_old_9col_log_rotated_without_row_loss(self):
+        import shutil
+        import tempfile
+        from datetime import datetime, timedelta, timezone
+        import pandas as pd
+
+        tmp_dir = tempfile.mkdtemp(prefix="test_log_rot_")
+        try:
+            log_path = os.path.join(tmp_dir, "live_predictions_log.csv")
+            legacy_cols = [
+                "date", "district", "prob_y_surge_24h", "prob_y_surge_72h",
+                "rain_3d_sum", "forecast_rain_72h", "dam_storage_pct_max",
+                "logged_at_ist", "mode",
+            ]
+            old_rows = pd.DataFrame([
+                ["2026-12-24", "Alappuzha", 0.001, 0.002, 0.0, 8.3, 67.24, "2026-12-24 20:22", "river_missing"],
+                ["2026-12-26", "Idukki", 0.003, 0.004, 9.1, 5.6, 85.16, "2026-12-26 13:23", "river_missing"],
+            ], columns=legacy_cols)
+            old_rows.to_csv(log_path, index=False)
+
+            df_live = pd.DataFrame([{
+                "date": "2026-12-27", "district": "Wayanad",
+                "prob_y_surge_24h": 0.02, "prob_y_surge_72h": 0.04,
+                "rain_3d_sum": 5.0, "rain_3d_complete": 4.0,
+                "forecast_rain_72h": 10.0, "cal_forecast_rain_72h": 12.5,
+                "rain_bias_mult": 1.25, "rain_null_days": 0, "dam_storage_pct_max": 69.0,
+            }])
+            dam_meta = {
+                "available": True, "last_update": "27.12.2026",
+                "age_hours": 6.0, "is_stale": False, "missing_dams": ["Chenkulam"],
+            }
+            now_ist = datetime(2026, 12, 27, 14, 25, tzinfo=timezone(timedelta(hours=5, minutes=30)))
+            snap = build_live_log_snapshot(
+                df_live, dam_meta, now_ist,
+                {"coef": 1.18, "intercept": -0.42}, {"coef": 1.26, "intercept": -0.44},
+            )
+
+            backup_path = write_live_prediction_log(log_path, snap)
+            self.assertIsNotNone(backup_path)
+            self.assertTrue(os.path.exists(backup_path))
+
+            # Old rows & 9-col schema preserved intact in backup file
+            df_old = pd.read_csv(backup_path)
+            self.assertEqual(list(df_old.columns), legacy_cols)
+            self.assertEqual(len(df_old), 2)
+            self.assertEqual(df_old["date"].tolist(), ["2026-12-24", "2026-12-26"])
+
+            # New log file starts fresh with 23-col schema
+            df_new = pd.read_csv(log_path)
+            self.assertEqual(list(df_new.columns), list(snap.columns))
+            self.assertEqual(len(df_new), 1)
+            self.assertEqual(df_new.loc[0, "district"], "Wayanad")
+
+            # Subsequent matching write appends/deduplicates cleanly without rotating
+            backup2 = write_live_prediction_log(log_path, snap)
+            self.assertIsNone(backup2)
+            self.assertEqual(len(pd.read_csv(log_path)), 1)
+        finally:
+            shutil.rmtree(tmp_dir, ignore_errors=True)
 
 
 class TestV08HeadroomVerification(unittest.TestCase):

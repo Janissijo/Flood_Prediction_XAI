@@ -1,7 +1,9 @@
 """Pure-Python helpers for app_thesis_demo.py live feed parsing and validation."""
 
 import math
+import os
 import re
+import shutil
 from datetime import datetime, timedelta, timezone
 import numpy as np
 import pandas as pd
@@ -261,6 +263,40 @@ def build_live_log_snapshot(
     snap["platt_72h_intercept"] = float(platt_72h["intercept"])
     snap["risk_available"] = df_live["prob_y_surge_72h"].notna().values if "prob_y_surge_72h" in df_live.columns else True
     return snap
+
+
+def write_live_prediction_log(log_path: str, snap: pd.DataFrame) -> str | None:
+    """Persist live predictions, rotating mismatched legacy schemas without losing rows.
+
+    If `log_path` already exists with a different column header (e.g., the legacy
+    9-column schema), moves it unchanged to `live_predictions_log_legacy_<ts>.csv`
+    and writes a fresh `log_path` with the new header. Returns backup path if rotated.
+    """
+    os.makedirs(os.path.dirname(log_path), exist_ok=True)
+    rotated_to = None
+    if os.path.exists(log_path) and os.path.getsize(log_path) > 0:
+        old_cols = list(pd.read_csv(log_path, nrows=0).columns)
+        new_cols = list(snap.columns)
+        if old_cols != new_cols:
+            stem, ext = os.path.splitext(log_path)
+            ts = datetime.now(timezone(timedelta(hours=5, minutes=30))).strftime("%Y%m%d_%H%M%S")
+            cand = f"{stem}_legacy_{ts}{ext}"
+            idx = 1
+            while os.path.exists(cand):
+                cand = f"{stem}_legacy_{ts}_{idx}{ext}"
+                idx += 1
+            shutil.move(log_path, cand)
+            rotated_to = cand
+            snap.to_csv(log_path, index=False)
+            return rotated_to
+
+        old_log = pd.read_csv(log_path)
+        merged = pd.concat([old_log, snap], ignore_index=True).drop_duplicates(["date", "district"], keep="last")
+        merged.to_csv(log_path, index=False)
+        return None
+
+    snap.to_csv(log_path, index=False)
+    return None
 
 
 def apply_missing_rain_risk_guard(df_live: pd.DataFrame) -> pd.DataFrame:
