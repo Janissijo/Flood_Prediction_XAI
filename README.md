@@ -28,12 +28,29 @@ M.Sc. Data Science Thesis Project and Operational Decision-Support Prototype acr
 
 ---
 
-## Streamlit Console (`app_thesis_demo.py`)
+## Running the Console (`Local Run` vs `Streamlit Cloud`)
 
-Run locally:
+### 1. Local Run (Recommended for Live Viva / Full `8/9` CWC River Sensors)
+Running locally on an Indian network connects directly to CWC's Flood Forecasting endpoint (`ffs.india-water.gov.in`) alongside Open-Meteo, KSEB dams, and GDACS:
+
 ```bash
+git clone https://github.com/Janissijo/Flood_Prediction_XAI.git
+cd Flood_Prediction_XAI
+pip install -r requirements.txt
 streamlit run app_thesis_demo.py
 ```
+
+- Opens at `http://localhost:8501` with zero cold-start delay.
+- Live CWC Periyar/Pamba hourly `HHS` telemetry enables the full **`With-River` (`6h / 24h / 48h`)** models whenever station readings are `<=14h` old.
+
+### 2. Streamlit Community Cloud (Public Reviewer URL)
+- **Live URL:** https://janissijo-flood-prediction-xai-app-thesis-demo-mzrkfa.streamlit.app/
+- Convenient 1-click link for examiners and reports (may take ~20 seconds to wake after inactivity).
+- **Cloud IP Behavior:** Because Streamlit Community Cloud runs from US servers, `ffs.india-water.gov.in` often times out or blocks connections from cloud IPs. When that occurs, the app explicitly flags CWC FFS offline in the `Sensors` popover and falls back safely to **`No-River (Rain + Dams)`** live scoring plus full **`Replay 2018-2026 Events`** and **`Thesis Audit`**.
+
+---
+
+## Streamlit Console (`app_thesis_demo.py`)
 
 1. **Top Moving Headline Ticker & Sensor Health Popover:** Compact single-line scrolling status bar (`st.iframe`) plus a 1-click `Sensors` popover surfacing CWC FFS gauge lags (`<=14h` fresh vs fallback), KSEB stale/missing dam flags, Banasura Sagar unverified-headroom notes, Open-Meteo missing-rain guards (`Risk unavailable`), and official **IMD**, **KSDMA**, and **CWC FFS** links.
 2. **Tab 1 — `Operations Monitor (6h / 24h / 48h)`:**
