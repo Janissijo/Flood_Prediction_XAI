@@ -592,7 +592,7 @@ def build_ticker_items(
 
 
 def build_ticker_html(items: list[dict]) -> str:
-    """Render compact moving headline bar with clean pause-on-hover and escaped text."""
+    """Render compact single-line moving headline marquee HTML for st.iframe (hover to pause)."""
     tone_colors = {
         "proto": ("#0F172A", "#F8FAFC", "#F59E0B"),
         "risk":  ("#B91C1C", "#FFFFFF", "#FCA5A5"),
@@ -608,34 +608,43 @@ def build_ticker_html(items: list[dict]) -> str:
             f"<span class='tk-item' style='background:{bg};color:{fg};border-left:3px solid {brd};'>{txt}</span>"
         )
     track = "".join(pills)
-    return f"""
+    return f"""<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8" />
 <style>
+* {{ box-sizing: border-box; }}
+html, body {{ margin: 0; padding: 0; background: transparent; overflow: hidden; height: 42px; }}
 .tk-wrap {{
-  width: 100%; overflow: hidden; background: #0B1220; border: 1px solid #1E293B;
-  border-radius: 8px; padding: 6px 0; margin: 4px 0 10px 0;
+  width: 100%; height: 40px; overflow: hidden; background: #0B1220; border: 1px solid #1E293B;
+  border-radius: 8px; display: flex; align-items: center;
   font-family: system-ui, -apple-system, Segoe UI, sans-serif;
 }}
 .tk-track {{
-  display: inline-flex; white-space: nowrap; gap: 14px;
-  animation: tk-scroll 48s linear infinite;
+  display: inline-flex; align-items: center; white-space: nowrap; gap: 14px;
+  padding-left: 10px; will-change: transform;
+  animation: tk-scroll 52s linear infinite;
 }}
 .tk-wrap:hover .tk-track {{ animation-play-state: paused; }}
 .tk-item {{
   display: inline-block; padding: 4px 12px; border-radius: 4px;
-  font-size: 13px; font-weight: 600; letter-spacing: 0.1px;
+  font-size: 12.5px; font-weight: 600; letter-spacing: 0.1px; flex-shrink: 0;
 }}
 @keyframes tk-scroll {{
   0% {{ transform: translateX(0); }}
   100% {{ transform: translateX(-50%); }}
 }}
 @media (prefers-reduced-motion: reduce) {{
-  .tk-track {{ animation: none; flex-wrap: wrap; white-space: normal; padding: 0 8px; }}
+  .tk-track {{ animation: none; }}
 }}
 </style>
+</head>
+<body>
 <div class="tk-wrap" title="Hover to pause live headlines">
   <div class="tk-track">{track}{track}</div>
 </div>
-"""
+</body>
+</html>"""
 
 
 def build_district_leaflet_html(
@@ -702,10 +711,14 @@ function esc(s) {{
 }}
 
 const map = L.map('map', {{ zoomControl: true, preferCanvas: true }});
-L.tileLayer('https://{{s}}.basemaps.cartocdn.com/light_all/{{z}}/{{x}}/{{y}}{{r}}.png', {{
+const esriTopo = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{{z}}/{{y}}/{{x}}', {{
   maxZoom: 17,
-  attribution: '&copy; OpenStreetMap (ODbL) &copy; CARTO'
+  attribution: 'Tiles &copy; Esri &middot; Boundaries: OpenStreetMap (ODbL 1.0)'
 }}).addTo(map);
+const esriSat = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{{z}}/{{y}}/{{x}}', {{
+  maxZoom: 17,
+  attribution: 'Imagery &copy; Esri &middot; Boundaries: OpenStreetMap (ODbL 1.0)'
+}});
 
 const distLayer = L.geoJSON(DIST_FC, {{
   style: () => ({{ color: '#0F172A', weight: 2.5, fillColor: META.color, fillOpacity: 0.14 }}),
@@ -770,7 +783,10 @@ META.dams.forEach(d => {{
   m.bindTooltip(`Dam: ${{esc(d.name)}}`);
 }});
 
-L.control.layers(null, {{
+L.control.layers({{
+  'Terrain & Rivers (Esri Topo)': esriTopo,
+  'Satellite Imagery (Esri)': esriSat,
+}}, {{
   'Taluks (ODbL, Lowland<=15m tint)': talukLayer,
   'Panchayats / LSGDs (ODbL)': lsgdLayer,
   'Major Rivers (ODbL)': riverLayer,

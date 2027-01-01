@@ -1046,7 +1046,7 @@ ticker_items = build_ticker_items(
     rain_null_count=rain_null_cnt,
     gdacs_info=gdacs_info,
 )
-st.html(build_ticker_html(ticker_items))
+render_iframe_safe(build_ticker_html(ticker_items), height=44)
 
 # ==============================================================================
 # MAIN TABS (2 Clean Tabs)

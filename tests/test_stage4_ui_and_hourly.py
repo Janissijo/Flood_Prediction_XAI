@@ -85,6 +85,8 @@ class TestStage4HourlyAndUIHelpers(unittest.TestCase):
             1, {"status": "unavailable"},
         )
         html_str = build_ticker_html(items)
+        self.assertIn("<!DOCTYPE html>", html_str)
+        self.assertIn("@keyframes tk-scroll", html_str)
         self.assertNotIn("<script>", html_str)
         self.assertIn("&lt;script&gt;", html_str)
         self.assertIn("Offline/Unavailable", html_str)
@@ -99,6 +101,8 @@ class TestStage4HourlyAndUIHelpers(unittest.TestCase):
             [{"name": "MALAKKARA", "lat": 9.33, "lon": 76.66, "color": "#15803D", "primary": True, "short": "1.2m", "summary": "OK"}],
             [], "#15803D", "NORMAL", {"median_24h_rain_surge_mm": 32.9, "median_48h_rain_surge_mm": 60.9},
         )
+        self.assertNotIn("cartocdn", l_html)
+        self.assertIn("arcgisonline.com", l_html)
         self.assertIn("L.map", l_html)
         self.assertIn("MALAKKARA", l_html)
 
