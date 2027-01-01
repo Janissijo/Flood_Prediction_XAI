@@ -368,6 +368,7 @@ def fetch_live_feeds(centroids_json: str):
         f"https://api.open-meteo.com/v1/forecast?latitude={lats}&longitude={lons}"
         "&past_days=30&forecast_days=4"
         "&daily=precipitation_sum,et0_fao_evapotranspiration"
+        "&current=wind_speed_10m,wind_gusts_10m,wind_direction_10m,pressure_msl"
         "&timezone=Asia/Kolkata"
     )
     om_res, om_err = None, None
@@ -425,6 +426,25 @@ def fetch_live_feeds(centroids_json: str):
                 dam_live = json.load(fd)
             dam_src = "Local cached KSEB snapshot (fallback)"
     return om_res, om_err, pr_res, pp_om_res, dam_live, dam_src, dists
+
+
+@st.cache_data(ttl=600)
+def fetch_live_rainviewer_radar():
+    """Fetch latest RainViewer public precipitation radar tile template (display-only, no key)."""
+    try:
+        r = requests.get("https://api.rainviewer.com/public/weather-maps.json", timeout=6)
+        if r.status_code != 200:
+            return None
+        j = r.json()
+        past = (j.get("radar") or {}).get("past") or []
+        host = j.get("host") or ""
+        if host and past:
+            path = past[-1].get("path") or ""
+            if path:
+                return f"{host}{path}/256/{{z}}/{{x}}/{{y}}/2/1_1.png"
+    except Exception:
+        pass
+    return None
 
 
 @st.cache_data(ttl=600)
@@ -735,6 +755,7 @@ def build_live_stage4_and_gauges(
         out_vals = [x["outflow"] for x in d_list if pd.notna(x["outflow"])]
         net_vals = [x["net"] for x in d_list if pd.notna(x["net"])]
 
+        cur_w = om_res[idx].get("current") or {}
         et0_today = et0s[t_idx] if pd.notna(et0s[t_idx]) else 3.5
         rec = {
             "date": times[t_idx],
@@ -748,6 +769,10 @@ def build_live_stage4_and_gauges(
             "cal_forecast_rain_48h": f48_cal,
             "rain_bias_mult": bias_mult,
             "rain_null_days": rain_null_days,
+            "wind_speed_10m": parse_num(cur_w.get("wind_speed_10m")),
+            "wind_gusts_10m": parse_num(cur_w.get("wind_gusts_10m")),
+            "wind_direction_10m": parse_num(cur_w.get("wind_direction_10m")),
+            "pressure_msl": parse_num(cur_w.get("pressure_msl")),
             "elevation": tp["elevation"], "slope": tp["slope"], "hand": tp["hand"], "twi": tp["twi"],
             "sin_doy": np.sin(2 * np.pi * doy / 365.25),
             "cos_doy": np.cos(2 * np.pi * doy / 365.25),
@@ -962,6 +987,7 @@ with ctrl_c3:
 
 # Gather Live or Replay state
 gdacs_info = fetch_gdacs_nio_cyclones() if is_live else {"status": "none", "checked_ist": "Replay", "storms": []}
+radar_tile_url = fetch_live_rainviewer_radar() if is_live else None
 if is_live:
     with st.spinner("Fetching Open-Meteo hourly/daily rain, CWC FFS Periyar/Pamba gauges & KSEB dams..."):
         om_res, om_err, pr_res, pp_om_res, dam_live, dam_src, dists_sorted = fetch_live_feeds(json.dumps(centroids, sort_keys=True))
@@ -1116,8 +1142,19 @@ with tab_ops:
         d_feat = dist_feat_map.get(sel_dist, geojson_dist["features"][0])
         t_feats = taluk_by_dist.get(sel_dist, [])
         l_feats = lsgd_by_dist.get(sel_dist, [])
-        # Clip river features coarsely near district bbox so payload stays ultra-snappy
         d_prof = dist_profiles.get(sel_dist, {})
+        wind_note = ""
+        if is_live:
+            ws = row_sel.get("wind_speed_10m", np.nan)
+            wg = row_sel.get("wind_gusts_10m", np.nan)
+            pm = row_sel.get("pressure_msl", np.nan)
+            if pd.notna(ws) or pd.notna(pm):
+                parts_w = []
+                if pd.notna(ws):
+                    parts_w.append(f"Wind {ws:.1f} km/h" + (f" (gust {wg:.1f})" if pd.notna(wg) else ""))
+                if pd.notna(pm):
+                    parts_w.append(f"MSLP {pm:.0f} hPa")
+                wind_note = " · ".join(parts_w) + " (display only)"
         leaflet_html = build_district_leaflet_html(
             sel_dist=sel_dist,
             dist_feat=d_feat,
@@ -1129,14 +1166,18 @@ with tab_ops:
             dist_color=t48_col,
             dist_tier=t48_lbl,
             dist_prof=d_prof,
+            all_dist_fc=geojson_dist,
+            gdacs_storms=gdacs_info.get("storms", []),
+            radar_tile_url=radar_tile_url,
+            wind_note=wind_note,
         )
         render_iframe_safe(leaflet_html, height=460)
         n_low_t = sum(1 for ft in t_feats if ft.get("properties", {}).get("lowland_flag"))
         n_low_l = sum(1 for fl in l_feats if fl.get("properties", {}).get("lowland_flag"))
         st.caption(
-            f"Map layers: `{len(t_feats)}` Taluks (`{n_low_t}` lowland <=15m DEM), "
-            f"`{len(l_feats)}` Panchayats/LSGDs (`{n_low_l}` lowland <=15m DEM) — ODbL 1.0 exposure context only; "
-            f"alerts apply at District / CWC Gauge level."
+            f"Map bounded to **Kerala & North Indian Ocean approach** (use top-right buttons to switch **Focus District** / **Kerala + Seas** / **Cyclone View**): "
+            f"`{len(t_feats)}` Taluks (`{n_low_t}` lowland <=15m DEM), `{len(l_feats)}` Panchayats/LSGDs (`{n_low_l}` lowland <=15m DEM). "
+            f"Radar, cyclones, wind & pressure are display-only context; alerts apply at District / CWC Gauge level."
         )
 
         # Compact 14-district risk overview table right below map
@@ -1151,14 +1192,24 @@ with tab_ops:
             })
             st.dataframe(tbl_df, hide_index=True, height=230, width="stretch")
 
-        with st.expander("Cyclone Awareness (GDACS North Indian Ocean — Display Only)", expanded=(gdacs_info.get("status") == "active")):
+        with st.expander("Cyclone, Wind & Radar Awareness (GDACS + Open-Meteo — Display Only)", expanded=(gdacs_info.get("status") == "active")):
+            if is_live:
+                ws = row_sel.get("wind_speed_10m", np.nan)
+                wg = row_sel.get("wind_gusts_10m", np.nan)
+                wd = row_sel.get("wind_direction_10m", np.nan)
+                pm = row_sel.get("pressure_msl", np.nan)
+                wc1, wc2, wc3, wc4 = st.columns(4)
+                wc1.metric(f"{sel_dist} Wind (10m)", f"{ws:.1f} km/h" if pd.notna(ws) else "N/A")
+                wc2.metric("Wind Gusts", f"{wg:.1f} km/h" if pd.notna(wg) else "N/A")
+                wc3.metric("Wind Bearing", f"{wd:.0f}°" if pd.notna(wd) else "N/A")
+                wc4.metric("Surface Pressure", f"{pm:.0f} hPa" if pd.notna(pm) else "N/A")
             if gdacs_info["status"] == "none":
-                st.info(f"No active North Indian Ocean cyclone reported by GDACS. Checked: `{gdacs_info['checked_ist']}` (Display-only: does not alter flood scores).")
+                st.info(f"No active North Indian Ocean cyclone reported by GDACS. Checked: `{gdacs_info['checked_ist']}` (Display-only: use 'Kerala + Seas' on the map to monitor incoming RainViewer radar & wind).")
             elif gdacs_info["status"] == "unavailable":
                 st.warning(f"GDACS cyclone feed unavailable ({gdacs_info.get('error', '')}). Checked: `{gdacs_info['checked_ist']}`.")
             else:
                 for st_obj in gdacs_info["storms"]:
-                    st.error(f"**{st_obj['name']}** — Alert: {st_obj['alertlevel']} | {st_obj['lat']:.2f}N, {st_obj['lon']:.2f}E | Updated: `{st_obj['datemodified']}` | [Report]({st_obj['report_url']})")
+                    st.error(f"**{st_obj['name']}** — Alert: {st_obj['alertlevel']} | {st_obj['lat']:.2f}N, {st_obj['lon']:.2f}E | Updated: `{st_obj['datemodified']}` | Track plotted on map | [Report]({st_obj['report_url']})")
 
     with col_card:
         # ---- Decision Card ----

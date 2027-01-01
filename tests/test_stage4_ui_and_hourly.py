@@ -100,9 +100,29 @@ class TestStage4HourlyAndUIHelpers(unittest.TestCase):
             "Pathanamthitta", dist_feat, [], [], [],
             [{"name": "MALAKKARA", "lat": 9.33, "lon": 76.66, "color": "#15803D", "primary": True, "short": "1.2m", "summary": "OK"}],
             [], "#15803D", "NORMAL", {"median_24h_rain_surge_mm": 32.9, "median_48h_rain_surge_mm": 60.9},
+            all_dist_fc={"type": "FeatureCollection", "features": [dist_feat]},
+            gdacs_storms=[{
+                "name": "TEST_CYCLONE", "alertlevel": "Orange", "severity": "110 km/h",
+                "lat": 9.8, "lon": 72.5, "datemodified": "2027-01-01 10:00",
+                "report_url": "https://www.gdacs.org/",
+                "track_points": [
+                    {"seg_id": "s1", "order": 0, "lat": 8.8, "lon": 73.8, "kind": "Observed Track"},
+                    {"seg_id": "s1", "order": 1, "lat": 9.8, "lon": 72.5, "kind": "Observed Track"},
+                    {"seg_id": "s2", "order": 0, "lat": 9.8, "lon": 72.5, "kind": "Forecast Track"},
+                    {"seg_id": "s2", "order": 1, "lat": 10.6, "lon": 71.2, "kind": "Forecast Track"},
+                ],
+            }],
+            radar_tile_url="https://tilecache.rainviewer.com/v2/radar/sample/256/{z}/{x}/{y}/2/1_1.png",
+            wind_note="Wind 12.4 km/h · MSLP 1009 hPa (display only)",
         )
         self.assertNotIn("cartocdn", l_html)
         self.assertIn("arcgisonline.com", l_html)
+        self.assertIn("maxBounds: regionBounds", l_html)
+        self.assertIn("Kerala + Seas", l_html)
+        self.assertIn("Cyclone View", l_html)
+        self.assertIn("TEST_CYCLONE", l_html)
+        self.assertIn("Live Rain Radar (RainViewer)", l_html)
+        self.assertIn("Wind 12.4 km/h", l_html)
         self.assertIn("L.map", l_html)
         self.assertIn("MALAKKARA", l_html)
 
@@ -144,7 +164,13 @@ class TestAppStage4AppTest(unittest.TestCase):
                     "time": dates,
                     "precipitation_sum": [12.0 if i < 31 else 18.0 for i in range(34)],
                     "et0_fao_evapotranspiration": [3.5] * 34,
-                }
+                },
+                "current": {
+                    "wind_speed_10m": 12.4,
+                    "wind_gusts_10m": 21.0,
+                    "wind_direction_10m": 110,
+                    "pressure_msl": 1009.0,
+                },
             }
             for _ in dists
         ]
@@ -187,6 +213,8 @@ class TestAppStage4AppTest(unittest.TestCase):
                 return self._payload
 
         def mock_requests_get(url, params=None, headers=None, timeout=12):
+            if "rainviewer.com" in url:
+                return _MockReqResp(200, {"host": "https://tilecache.rainviewer.com", "radar": {"past": [{"path": "/v2/radar/mock"}]}})
             if "gdacs.org" in url:
                 return _MockReqResp(204, None)
             if "ffs.india-water.gov.in" in url:

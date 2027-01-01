@@ -658,10 +658,16 @@ def build_district_leaflet_html(
     dist_color: str,
     dist_tier: str,
     dist_prof: dict | None = None,
+    all_dist_fc: dict | None = None,
+    gdacs_storms: list[dict] | None = None,
+    radar_tile_url: str | None = None,
+    wind_note: str | None = None,
 ) -> str:
-    """Build standalone interactive Leaflet map HTML for St.iframe (zero new pip packages).
+    """Build standalone interactive Leaflet map HTML for st.iframe (zero new pip packages).
 
-    Overlays ODbL 1.0 Taluk, LSGD/Panchayat, and River layers alongside CWC gauges & KSEB dams.
+    Bounded to Kerala + North Indian Ocean approach corridor (-2..32N, 44..102E) so
+    officers can inspect sub-district exposure or zoom out to track incoming GDACS
+    cyclones, live RainViewer radar, and surface wind/pressure (display-only context).
     """
     prof = dist_prof or {}
     r24_med = prof.get("median_24h_rain_surge_mm")
@@ -669,9 +675,23 @@ def build_district_leaflet_html(
     rain_ref = f"Dist. median surge rain: 24h={r24_med}mm, 48h={r48_med}mm" if r24_med is not None else "Dist. rain threshold: see Audit tab"
 
     dist_fc = {"type": "FeatureCollection", "features": [dist_feat]}
+    kerala_fc = all_dist_fc or dist_fc
     taluk_fc = {"type": "FeatureCollection", "features": taluk_feats}
     lsgd_fc = {"type": "FeatureCollection", "features": lsgd_feats}
     river_fc = {"type": "FeatureCollection", "features": river_feats}
+
+    storms_clean = []
+    for s in (gdacs_storms or []):
+        storms_clean.append({
+            "name": s.get("name", "Cyclone"),
+            "alertlevel": s.get("alertlevel", "Unknown"),
+            "severity": s.get("severity", "N/A"),
+            "lat": s.get("lat"),
+            "lon": s.get("lon"),
+            "datemodified": s.get("datemodified", ""),
+            "report_url": s.get("report_url", ""),
+            "track_points": s.get("track_points", []),
+        })
 
     safe_meta = {
         "district": sel_dist,
@@ -680,6 +700,9 @@ def build_district_leaflet_html(
         "rain_ref": rain_ref,
         "gauges": gauge_pts,
         "dams": dam_pts,
+        "storms": storms_clean,
+        "radar_url": radar_tile_url,
+        "wind_note": wind_note or "",
     }
 
     return f"""<!DOCTYPE html>
@@ -692,9 +715,18 @@ def build_district_leaflet_html(
 <style>
   html, body, #map {{ margin: 0; padding: 0; width: 100%; height: 100%; font-family: system-ui, sans-serif; }}
   .info-badge {{
-    background: rgba(255,255,255,0.92); padding: 5px 8px; border-radius: 5px;
-    font-size: 11px; color: #1E293B; border: 1px solid #CBD5E1; max-width: 240px;
+    background: rgba(255,255,255,0.93); padding: 5px 8px; border-radius: 5px;
+    font-size: 11px; color: #1E293B; border: 1px solid #CBD5E1; max-width: 265px;
   }}
+  .view-bar {{
+    display: flex; gap: 4px; flex-wrap: wrap;
+  }}
+  .view-btn {{
+    background: rgba(15,23,42,0.88); color: #F8FAFC; border: 1px solid #475569;
+    border-radius: 5px; padding: 4px 8px; font-size: 11px; font-weight: 600; cursor: pointer;
+  }}
+  .view-btn:hover {{ background: #1E293B; }}
+  .view-btn.storm {{ background: #B91C1C; border-color: #FCA5A5; }}
 </style>
 </head>
 <body>
@@ -702,6 +734,7 @@ def build_district_leaflet_html(
 <script>
 const META = {_json.dumps(safe_meta)};
 const DIST_FC = {_json.dumps(dist_fc)};
+const KERALA_FC = {_json.dumps(kerala_fc)};
 const TALUK_FC = {_json.dumps(taluk_fc)};
 const LSGD_FC = {_json.dumps(lsgd_fc)};
 const RIVER_FC = {_json.dumps(river_fc)};
@@ -710,7 +743,14 @@ function esc(s) {{
   return String(s ?? '').replace(/[&<>"']/g, c => ({{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}}[c]));
 }}
 
-const map = L.map('map', {{ zoomControl: true, preferCanvas: true }});
+const regionBounds = L.latLngBounds([[-2.0, 44.0], [32.0, 102.0]]);
+const map = L.map('map', {{
+  zoomControl: true,
+  preferCanvas: true,
+  minZoom: 4,
+  maxBounds: regionBounds,
+  maxBoundsViscosity: 0.75
+}});
 const esriTopo = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{{z}}/{{y}}/{{x}}', {{
   maxZoom: 17,
   attribution: 'Tiles &copy; Esri &middot; Boundaries: OpenStreetMap (ODbL 1.0)'
@@ -719,6 +759,10 @@ const esriSat = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/service
   maxZoom: 17,
   attribution: 'Imagery &copy; Esri &middot; Boundaries: OpenStreetMap (ODbL 1.0)'
 }});
+
+const keralaAllLayer = L.geoJSON(KERALA_FC, {{
+  style: () => ({{ color: '#334155', weight: 1.2, fillColor: '#94A3B8', fillOpacity: 0.04 }})
+}}).addTo(map);
 
 const distLayer = L.geoJSON(DIST_FC, {{
   style: () => ({{ color: '#0F172A', weight: 2.5, fillColor: META.color, fillOpacity: 0.14 }}),
@@ -767,9 +811,7 @@ META.gauges.forEach(g => {{
     radius: g.primary ? 8 : 6,
     color: '#FFFFFF', weight: 2, fillColor: col, fillOpacity: 0.95
   }}).addTo(gaugeGroup);
-  m.bindPopup(
-    `<b>${{esc(g.name)}} (CWC Gauge)</b><br>${{esc(g.summary || '')}}`
-  );
+  m.bindPopup(`<b>${{esc(g.name)}} (CWC Gauge)</b><br>${{esc(g.summary || '')}}`);
   m.bindTooltip(`${{esc(g.name)}}: ${{esc(g.short || '')}}`);
 }});
 
@@ -783,21 +825,96 @@ META.dams.forEach(d => {{
   m.bindTooltip(`Dam: ${{esc(d.name)}}`);
 }});
 
-L.control.layers({{
-  'Terrain & Rivers (Esri Topo)': esriTopo,
-  'Satellite Imagery (Esri)': esriSat,
-}}, {{
+const cycloneGroup = L.layerGroup().addTo(map);
+const stormBoundsPts = [[8.0, 74.5], [12.8, 77.6]];
+(META.storms || []).forEach(s => {{
+  if (s.lat !== null && s.lon !== null) {{
+    stormBoundsPts.push([s.lat, s.lon]);
+    const sm = L.circleMarker([s.lat, s.lon], {{
+      radius: 10, color: '#FFFFFF', weight: 2.5, fillColor: '#DC2626', fillOpacity: 0.92
+    }}).addTo(cycloneGroup);
+    const linkHtml = s.report_url ? `<br><a href="${{esc(s.report_url)}}" target="_blank" rel="noopener">Official GDACS Report</a>` : '';
+    sm.bindPopup(
+      `<b>Cyclone: ${{esc(s.name)}}</b><br>Alert: ${{esc(s.alertlevel)}}<br>Severity: ${{esc(s.severity)}}<br>Updated: ${{esc(s.datemodified)}} UTC${{linkHtml}}<br><i>Display-only awareness</i>`
+    );
+    sm.bindTooltip(`Cyclone ${{esc(s.name)}} (${{esc(s.alertlevel)}})`);
+  }}
+  const segs = {{}};
+  (s.track_points || []).forEach(pt => {{
+    const key = pt.seg_id + '::' + pt.kind;
+    if (!segs[key]) segs[key] = {{ kind: pt.kind, pts: [] }};
+    segs[key].pts.push(pt);
+    stormBoundsPts.push([pt.lat, pt.lon]);
+  }});
+  Object.values(segs).forEach(seg => {{
+    seg.pts.sort((a, b) => (a.order || 0) - (b.order || 0));
+    const latlngs = seg.pts.map(p => [p.lat, p.lon]);
+    const isFc = seg.kind === 'Forecast Track';
+    if (latlngs.length >= 2) {{
+      const pl = L.polyline(latlngs, {{
+        color: isFc ? '#EF4444' : '#F59E0B',
+        weight: 3,
+        dashArray: isFc ? '6,5' : null,
+        opacity: 0.9
+      }}).addTo(cycloneGroup);
+      pl.bindTooltip(`${{esc(s.name)}}: ${{esc(seg.kind)}} (GDACS)`);
+    }}
+  }});
+}});
+
+const overlays = {{
+  'All Kerala Districts (ODbL)': keralaAllLayer,
   'Taluks (ODbL, Lowland<=15m tint)': talukLayer,
   'Panchayats / LSGDs (ODbL)': lsgdLayer,
   'Major Rivers (ODbL)': riverLayer,
   'CWC River Gauges': gaugeGroup,
   'KSEB Hydel Dams': damGroup,
-}}, {{ collapsed: true }}).addTo(map);
+  'GDACS Cyclones & Tracks': cycloneGroup,
+}};
+
+if (META.radar_url) {{
+  const radarLayer = L.tileLayer(META.radar_url, {{
+    opacity: 0.55,
+    maxNativeZoom: 7,
+    maxZoom: 17,
+    attribution: 'Rain Radar &copy; RainViewer (Display-Only)'
+  }}).addTo(map);
+  overlays['Live Rain Radar (RainViewer)'] = radarLayer;
+}}
+
+L.control.layers({{
+  'Terrain & Rivers (Esri Topo)': esriTopo,
+  'Satellite Imagery (Esri)': esriSat,
+}}, overlays, {{ collapsed: true }}).addTo(map);
+
+const viewCtrl = L.control({{ position: 'topright' }});
+viewCtrl.onAdd = () => {{
+  const div = L.DomUtil.create('div', 'view-bar');
+  const bDist = L.DomUtil.create('button', 'view-btn', div);
+  bDist.type = 'button';
+  bDist.textContent = 'Focus District';
+  bDist.onclick = (e) => {{ L.DomEvent.stop(e); map.fitBounds(distLayer.getBounds(), {{ padding: [16, 16] }}); }};
+
+  const bKer = L.DomUtil.create('button', 'view-btn', div);
+  bKer.type = 'button';
+  bKer.textContent = 'Kerala + Seas';
+  bKer.onclick = (e) => {{ L.DomEvent.stop(e); map.fitBounds([[5.5, 68.5], [14.8, 82.5]]); }};
+
+  if ((META.storms || []).length > 0) {{
+    const bSt = L.DomUtil.create('button', 'view-btn storm', div);
+    bSt.type = 'button';
+    bSt.textContent = 'Cyclone View';
+    bSt.onclick = (e) => {{ L.DomEvent.stop(e); map.fitBounds(L.latLngBounds(stormBoundsPts), {{ padding: [24, 24] }}); }};
+  }}
+  return div;
+}};
+viewCtrl.addTo(map);
 
 const note = L.control({{ position: 'bottomleft' }});
 note.onAdd = () => {{
   const d = L.DomUtil.create('div', 'info-badge');
-  d.innerHTML = '<b>Exposure Note:</b> Amber tint marks lowland DEM <=15m centroids (ODbL boundaries). Alerts apply at District / CWC Gauge level.';
+  const wHtml = META.wind_note ? `<br><b>Surface Weather:</b> ${{esc(META.wind_note)}}` : '';
+  d.innerHTML = '<b>Exposure Note:</b> Amber tint marks lowland DEM <=15m centroids (ODbL). Alerts apply at District / CWC Gauge level.' + wHtml;
   return d;
 }};
 note.addTo(map);
