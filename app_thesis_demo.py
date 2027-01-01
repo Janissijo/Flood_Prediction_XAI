@@ -1198,11 +1198,9 @@ with tab_ops:
                 wg = row_sel.get("wind_gusts_10m", np.nan)
                 wd = row_sel.get("wind_direction_10m", np.nan)
                 pm = row_sel.get("pressure_msl", np.nan)
-                wc1, wc2, wc3, wc4 = st.columns(4)
-                wc1.metric(f"{sel_dist} Wind (10m)", f"{ws:.1f} km/h" if pd.notna(ws) else "N/A")
-                wc2.metric("Wind Gusts", f"{wg:.1f} km/h" if pd.notna(wg) else "N/A")
-                wc3.metric("Wind Bearing", f"{wd:.0f}°" if pd.notna(wd) else "N/A")
-                wc4.metric("Surface Pressure", f"{pm:.0f} hPa" if pd.notna(pm) else "N/A")
+                wc1, wc2 = st.columns(2)
+                wc1.metric("Wind (10m)", f"{ws:.1f} km/h" if pd.notna(ws) else "N/A", f"Bearing {wd:.0f}°" if pd.notna(wd) else None)
+                wc2.metric("Wind Gusts", f"{wg:.1f} km/h" if pd.notna(wg) else "N/A", f"Pressure {pm:.0f} hPa" if pd.notna(pm) else None)
             if gdacs_info["status"] == "none":
                 st.info(f"No active North Indian Ocean cyclone reported by GDACS. Checked: `{gdacs_info['checked_ist']}` (Display-only: use 'Kerala + Seas' on the map to monitor incoming RainViewer radar & wind).")
             elif gdacs_info["status"] == "unavailable":
