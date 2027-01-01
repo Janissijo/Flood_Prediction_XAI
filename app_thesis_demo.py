@@ -1252,30 +1252,54 @@ with tab_ops:
                 wc1, wc2 = st.columns(2)
                 if cur_cloud_row is not None:
                     cld_tot = cur_cloud_row["cloud_pct"]
-                    cld_split = f"L:{cur_cloud_row['cloud_low_pct']:.0f}% M:{cur_cloud_row['cloud_mid_pct']:.0f}% H:{cur_cloud_row['cloud_high_pct']:.0f}%"
+                    cld_split = f"L:{cur_cloud_row['cloud_low_pct']:.0f} M:{cur_cloud_row['cloud_mid_pct']:.0f} H:{cur_cloud_row['cloud_high_pct']:.0f}%"
                     cape_v = cur_cloud_row["cape_jkg"]
-                    wc1.metric("Cloud Cover & Rain Rate", f"{cld_tot:.0f}% · {cur_cloud_row['rain_mm_hr']:.1f} mm/h", f"{cld_split} | CAPE {cape_v:.0f} J/kg")
+                    wc1.metric("Cloud Cover", f"{cld_tot:.0f}%", cld_split)
+                    wc2.metric("Rain Intensity", f"{cur_cloud_row['rain_mm_hr']:.1f} mm/h", f"CAPE {cape_v:.0f} J/kg")
                 else:
-                    wc1.metric("Cloud Cover & Rain Rate", "N/A")
-                wc2.metric("Wind & Pressure", f"{ws:.1f} km/h · {pm:.0f} hPa" if (pd.notna(ws) and pd.notna(pm)) else "N/A", f"Gusts {wg:.1f} km/h · {wd:.0f}°" if (pd.notna(wg) and pd.notna(wd)) else None)
+                    wc1.metric("Cloud Cover", "N/A")
+                    wc2.metric("Rain Intensity", "N/A")
+                wd1, wd2 = st.columns(2)
+                wd1.metric("Wind (10m)", f"{ws:.1f} km/h" if pd.notna(ws) else "N/A", f"Gusts {wg:.1f} · {wd:.0f}°" if (pd.notna(wg) and pd.notna(wd)) else None)
+                wd2.metric("Surface Pressure", f"{pm:.0f} hPa" if pd.notna(pm) else "N/A")
                 if len(cloud_df):
-                    base_c = alt.Chart(cloud_df).encode(x=alt.X("dt:T", title="Time (IST, -24h to +48h)", axis=alt.Axis(format="%d %b %H:%M")))
-                    rain_bars = base_c.mark_bar(opacity=0.82).encode(
-                        y=alt.Y("rain_mm_hr:Q", title="Rain Rate (mm/h)"),
-                        color=alt.Color(
-                            "intensity:N",
-                            scale=alt.Scale(
-                                domain=["Dry (0 mm/h)", "Light (<2.5)", "Moderate (2.5-7.5)", "Heavy (7.6-35.5)", "Very Heavy (>35.5mm/h)"],
-                                range=["#475569", "#60A5FA", "#22C55E", "#F59E0B", "#DC2626"],
+                    st.caption(f"**{sel_dist}: Hourly Rain Intensity (mm/h) & Cloud Cover (%) — -24h to +48h**")
+                    y_rain_max = max(5.0, float(cloud_df["rain_mm_hr"].max() or 0.0) * 1.15)
+                    df_c_plot = cloud_df.copy()
+                    df_c_plot["int_short"] = np.select(
+                        [df_c_plot["rain_mm_hr"] >= 35.5, df_c_plot["rain_mm_hr"] >= 7.6, df_c_plot["rain_mm_hr"] >= 2.5, df_c_plot["rain_mm_hr"] > 0.0],
+                        ["Very Heavy (>35.5)", "Heavy (7.6-35.5)", "Mod (2.5-7.5)", "Light (<2.5)"],
+                        default="Dry (0)",
+                    )
+                    rain_ch = (
+                        alt.Chart(df_c_plot)
+                        .mark_bar(opacity=0.88)
+                        .encode(
+                            x=alt.X("dt:T", title=None, axis=alt.Axis(labels=False, ticks=False)),
+                            y=alt.Y("rain_mm_hr:Q", title="Rain (mm/h)", scale=alt.Scale(domain=[0, y_rain_max])),
+                            color=alt.Color(
+                                "int_short:N",
+                                scale=alt.Scale(
+                                    domain=["Dry (0)", "Light (<2.5)", "Mod (2.5-7.5)", "Heavy (7.6-35.5)", "Very Heavy (>35.5)"],
+                                    range=["#475569", "#60A5FA", "#22C55E", "#F59E0B", "#DC2626"],
+                                ),
+                                legend=alt.Legend(orient="top", columns=3, title=None),
                             ),
-                            legend=alt.Legend(orient="bottom", columns=3, title="IMD Hourly Intensity"),
-                        ),
-                        tooltip=[alt.Tooltip("dt_str:N", title="Time"), alt.Tooltip("rain_mm_hr:Q", title="Rain mm/h", format=".1f"), alt.Tooltip("cloud_pct:Q", title="Cloud %", format=".0f"), alt.Tooltip("cape_jkg:Q", title="CAPE J/kg", format=".0f")],
+                            tooltip=[alt.Tooltip("dt_str:N", title="Time"), alt.Tooltip("rain_mm_hr:Q", title="Rain mm/h", format=".1f"), alt.Tooltip("cloud_pct:Q", title="Cloud %", format=".0f"), alt.Tooltip("cape_jkg:Q", title="CAPE J/kg", format=".0f")],
+                        )
+                        .properties(height=115)
                     )
-                    cloud_line = base_c.mark_line(color="#CBD5E1", strokeDash=[4, 3], strokeWidth=1.8).encode(
-                        y=alt.Y("cloud_pct:Q", title="Cloud Cover (%)"),
+                    cloud_ch = (
+                        alt.Chart(df_c_plot)
+                        .mark_area(color="#94A3B8", opacity=0.25, line={"color": "#E2E8F0", "strokeWidth": 1.8})
+                        .encode(
+                            x=alt.X("dt:T", title="Time (IST)", axis=alt.Axis(format="%d %b %H:%M", labelAngle=-25)),
+                            y=alt.Y("cloud_pct:Q", title="Cloud (%)", scale=alt.Scale(domain=[0, 100])),
+                            tooltip=[alt.Tooltip("dt_str:N", title="Time"), alt.Tooltip("cloud_pct:Q", title="Cloud %", format=".0f"), alt.Tooltip("cloud_low_pct:Q", title="Low %", format=".0f"), alt.Tooltip("cloud_mid_pct:Q", title="Mid %", format=".0f"), alt.Tooltip("cloud_high_pct:Q", title="High %", format=".0f")],
+                        )
+                        .properties(height=95)
                     )
-                    st.altair_chart(alt.layer(rain_bars, cloud_line).resolve_scale(y="independent").properties(height=210, title=f"{sel_dist}: Hourly Rain Intensity (mm/h) & Cloud Cover (%)"), width="stretch")
+                    st.altair_chart(alt.vconcat(rain_ch, cloud_ch, spacing=6).resolve_scale(x="shared"), width="stretch")
                 st.caption("Map layers include animated **RainViewer Radar (last 2h)** plus toggleable **NASA GPM Rain Rate (IMERG)** & **NASA VIIRS Cloud Satellite** inside the map layer menu.")
             if gdacs_info["status"] == "none":
                 st.info(f"No active North Indian Ocean cyclone reported by GDACS. Checked: `{gdacs_info['checked_ist']}` (Display-only: switch to 'Kerala + Seas' on the map to watch approaching radar & clouds).")
