@@ -1226,9 +1226,9 @@ with tab_ops:
         n_low_t = sum(1 for ft in t_feats if ft.get("properties", {}).get("lowland_flag"))
         n_low_l = sum(1 for fl in l_feats if fl.get("properties", {}).get("lowland_flag"))
         st.caption(
-            f"Map bounded to **Kerala & North Indian Ocean approach** (use top-right buttons to switch **Focus District** / **Kerala + Seas** / **Cyclone View**): "
-            f"`{len(t_feats)}` Taluks (`{n_low_t}` lowland <=15m DEM), `{len(l_feats)}` Panchayats/LSGDs (`{n_low_l}` lowland <=15m DEM). "
-            f"Radar, cyclones, wind & pressure are display-only context; alerts apply at District / CWC Gauge level."
+            f"Map opens on **{sel_dist}** and pans freely across the Indian Ocean (top-right buttons: **Focus District** / **Kerala + Seas** / **Cyclone View**): "
+            f"`{len(t_feats)}` Taluks (`{n_low_t}` lowland <=15m DEM centroid), `{len(l_feats)}` Panchayats/LSGDs (`{n_low_l}` lowland <=15m DEM centroid). "
+            f"Radar, clouds, cyclones, wind & pressure are display-only context; alerts apply at District / CWC Gauge level."
         )
 
         # Compact 14-district risk overview table right below map
@@ -1300,7 +1300,7 @@ with tab_ops:
                         .properties(height=95)
                     )
                     st.altair_chart(alt.vconcat(rain_ch, cloud_ch, spacing=6).resolve_scale(x="shared"), width="stretch")
-                st.caption("Map layers include animated **RainViewer Radar (last 2h)** plus toggleable **NASA GPM Rain Rate (IMERG)** & **NASA VIIRS Cloud Satellite** inside the map layer menu.")
+                st.caption("Map layers include animated **RainViewer Radar (last 2h)** and toggleable **Cloud Satellite (NASA VIIRS)** inside the map layer menu.")
             if gdacs_info["status"] == "none":
                 st.info(f"No active North Indian Ocean cyclone reported by GDACS. Checked: `{gdacs_info['checked_ist']}` (Display-only: switch to 'Kerala + Seas' on the map to watch approaching radar & clouds).")
             elif gdacs_info["status"] == "unavailable":

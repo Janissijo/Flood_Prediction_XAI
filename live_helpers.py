@@ -763,13 +763,10 @@ function esc(s) {{
   return String(s ?? '').replace(/[&<>"']/g, c => ({{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}}[c]));
 }}
 
-const regionBounds = L.latLngBounds([[-2.0, 44.0], [32.0, 102.0]]);
 const map = L.map('map', {{
   zoomControl: true,
   preferCanvas: true,
-  minZoom: 4,
-  maxBounds: regionBounds,
-  maxBoundsViscosity: 0.75
+  minZoom: 3
 }});
 const esriTopo = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{{z}}/{{y}}/{{x}}', {{
   maxZoom: 17,
@@ -883,26 +880,22 @@ const stormBoundsPts = [[8.0, 74.5], [12.8, 77.6]];
 }});
 
 const overlays = {{
-  'All Kerala Districts (ODbL)': keralaAllLayer,
-  'Taluks (ODbL, Lowland<=15m tint)': talukLayer,
-  'Panchayats / LSGDs (ODbL)': lsgdLayer,
-  'Major Rivers (ODbL)': riverLayer,
-  'CWC River Gauges': gaugeGroup,
-  'KSEB Hydel Dams': damGroup,
-  'GDACS Cyclones & Tracks': cycloneGroup,
+  'Taluks (<=15m DEM tint)': talukLayer,
+  'Panchayats / LSGDs': lsgdLayer,
+  'Rivers': riverLayer,
+  'CWC Gauges': gaugeGroup,
+  'KSEB Dams': damGroup,
 }};
+if ((META.storms || []).length > 0) {{
+  overlays['Cyclones & Tracks (GDACS)'] = cycloneGroup;
+}}
 
 if (META.include_gibs) {{
-  const gibsRain = L.tileLayer('https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/IMERG_Precipitation_Rate/default/default/GoogleMapsCompatible_Level6/{{z}}/{{y}}/{{x}}.png', {{
-    opacity: 0.60, maxNativeZoom: 6, maxZoom: 17,
-    attribution: 'Rain Rate &copy; NASA GPM IMERG'
-  }});
   const gibsCloud = L.tileLayer('https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/VIIRS_SNPP_CorrectedReflectance_TrueColor/default/default/GoogleMapsCompatible_Level9/{{z}}/{{y}}/{{x}}.jpg', {{
     opacity: 0.65, maxNativeZoom: 9, maxZoom: 17,
     attribution: 'Cloud Satellite &copy; NASA VIIRS SNPP'
   }});
-  overlays['NASA GPM Rain Rate (IMERG)'] = gibsRain;
-  overlays['NASA Cloud Satellite (VIIRS)'] = gibsCloud;
+  overlays['Cloud Satellite (NASA VIIRS)'] = gibsCloud;
 }}
 
 const radarFrames = META.radar_frames || [];
