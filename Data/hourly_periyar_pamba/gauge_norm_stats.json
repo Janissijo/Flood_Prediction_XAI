@@ -1,0 +1,110 @@
+{
+  "NEELEESWARAM": {
+    "station_code": "012-SWRDKOCHI",
+    "basin": "Periyar",
+    "district": "Ernakulam",
+    "mu_18_21": 1.3969,
+    "sd_18_21": 1.2885,
+    "median_18_21": 0.99,
+    "n_hours_18_21": 20618,
+    "warning_m": 9.0,
+    "danger_m": 10.0,
+    "hfl_m": 12.4
+  },
+  "VANDIPERIYAR": {
+    "station_code": "016-SWRDKOCHI",
+    "basin": "Periyar",
+    "district": "Idukki",
+    "mu_18_21": 791.8279,
+    "sd_18_21": 0.5697,
+    "median_18_21": 791.75,
+    "n_hours_18_21": 19827,
+    "warning_m": 794.2,
+    "danger_m": 795.2,
+    "hfl_m": 797.13
+  },
+  "ARANGALI": {
+    "station_code": "011-SWRDKOCHI",
+    "basin": "Chalakudy/Periyar",
+    "district": "Thrissur",
+    "mu_18_21": 1.237,
+    "sd_18_21": 1.038,
+    "median_18_21": 0.87,
+    "n_hours_18_21": 20010,
+    "warning_m": 7.1,
+    "danger_m": 8.1,
+    "hfl_m": 10.58
+  },
+  "MALAKKARA": {
+    "station_code": "018-SWRDKOCHI",
+    "basin": "Pamba",
+    "district": "Pathanamthitta",
+    "mu_18_21": 1.4508,
+    "sd_18_21": 1.3514,
+    "median_18_21": 1.05,
+    "n_hours_18_21": 21669,
+    "warning_m": 6.0,
+    "danger_m": 7.0,
+    "hfl_m": 9.58
+  },
+  "MADAMON": {
+    "station_code": "038-SWRDKOCHI",
+    "basin": "Pamba",
+    "district": "Pathanamthitta",
+    "mu_18_21": 97.2516,
+    "sd_18_21": 1.2254,
+    "median_18_21": 96.96,
+    "n_hours_18_21": 16874,
+    "warning_m": 100.0,
+    "danger_m": 101.0,
+    "hfl_m": 111.0
+  },
+  "MANIKAL": {
+    "station_code": "032-SWRDKOCHI",
+    "basin": "Pamba",
+    "district": "Kottayam",
+    "mu_18_21": 75.9542,
+    "sd_18_21": 0.3288,
+    "median_18_21": 75.925,
+    "n_hours_18_21": 15124,
+    "warning_m": 77.4,
+    "danger_m": 78.4,
+    "hfl_m": null
+  },
+  "KALLOOPPARA": {
+    "station_code": "017-SWRDKOCHI",
+    "basin": "Manimala/Pamba",
+    "district": "Pathanamthitta",
+    "mu_18_21": 2.9445,
+    "sd_18_21": 1.2054,
+    "median_18_21": 2.68,
+    "n_hours_18_21": 21706,
+    "warning_m": 5.0,
+    "danger_m": 6.0,
+    "hfl_m": 9.64
+  },
+  "THUMPAMON": {
+    "station_code": "020-SWRDKOCHI",
+    "basin": "Achankovil/Pamba",
+    "district": "Pathanamthitta",
+    "mu_18_21": 7.4718,
+    "sd_18_21": 0.9947,
+    "median_18_21": 7.28,
+    "n_hours_18_21": 21640,
+    "warning_m": 9.0,
+    "danger_m": 10.0,
+    "hfl_m": 13.735
+  },
+  "PULLAKKAYAR": {
+    "station_code": "035-SWRDKOCHI",
+    "basin": "Manimala/Pamba",
+    "district": "Kottayam",
+    "mu_18_21": 94.4757,
+    "sd_18_21": 0.6064,
+    "median_18_21": 94.32,
+    "n_hours_18_21": 14986,
+    "warning_m": 96.2,
+    "danger_m": 97.2,
+    "hfl_m": null
+  }
+}

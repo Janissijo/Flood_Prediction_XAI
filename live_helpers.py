@@ -240,9 +240,32 @@ def build_live_log_snapshot(
     dam_meta: dict,
     now_ist: datetime,
     platt_24h: dict,
-    platt_72h: dict,
+    platt_72h: dict | None = None,
+    platt_48h: dict | None = None,
 ) -> pd.DataFrame:
     """Build structured audit log rows recording data age and calibration parameters."""
+    if platt_48h is not None:
+        base_cols = [
+            "date", "district", "prob_24h", "prob_48h",
+            "rain_3d_sum", "rain_3d_complete", "forecast_rain_48h",
+            "cal_forecast_rain_48h", "rain_bias_mult", "rain_null_days",
+            "dam_storage_pct_max", "active_mode",
+        ]
+        snap = df_live[[c for c in base_cols if c in df_live.columns]].copy()
+        snap["logged_at_ist"] = now_ist.strftime("%Y-%m-%d %H:%M")
+        snap["dam_available"] = bool(dam_meta.get("available", False))
+        snap["dam_last_update"] = dam_meta.get("last_update", "Unavailable")
+        snap["dam_age_hours"] = dam_meta.get("age_hours")
+        snap["dam_is_stale"] = bool(dam_meta.get("is_stale", True))
+        snap["missing_feed_dams"] = ", ".join(dam_meta.get("missing_dams") or [])
+        snap["ffs_live_gauges"] = int(dam_meta.get("ffs_live_count", 0))
+        snap["platt_24h_coef"] = float(platt_24h.get("coef", platt_24h.get("platt_coef", 1.0)))
+        snap["platt_24h_intercept"] = float(platt_24h.get("intercept", platt_24h.get("platt_intercept", 0.0)))
+        snap["platt_48h_coef"] = float(platt_48h.get("coef", platt_48h.get("platt_coef", 1.0)))
+        snap["platt_48h_intercept"] = float(platt_48h.get("intercept", platt_48h.get("platt_intercept", 0.0)))
+        snap["risk_available"] = df_live["prob_48h"].notna().values if "prob_48h" in df_live.columns else True
+        return snap
+
     base_cols = [
         "date", "district", "prob_y_surge_24h", "prob_y_surge_72h",
         "rain_3d_sum", "rain_3d_complete", "forecast_rain_72h",
@@ -259,8 +282,9 @@ def build_live_log_snapshot(
     snap["missing_feed_dams"] = ", ".join(dam_meta.get("missing_dams") or [])
     snap["platt_24h_coef"] = float(platt_24h["coef"])
     snap["platt_24h_intercept"] = float(platt_24h["intercept"])
-    snap["platt_72h_coef"] = float(platt_72h["coef"])
-    snap["platt_72h_intercept"] = float(platt_72h["intercept"])
+    if platt_72h is not None:
+        snap["platt_72h_coef"] = float(platt_72h["coef"])
+        snap["platt_72h_intercept"] = float(platt_72h["intercept"])
     snap["risk_available"] = df_live["prob_y_surge_72h"].notna().values if "prob_y_surge_72h" in df_live.columns else True
     return snap
 
@@ -303,9 +327,11 @@ def apply_missing_rain_risk_guard(df_live: pd.DataFrame) -> pd.DataFrame:
     """Clear model probabilities to NaN whenever any required model rainfall input is NaN."""
     out = df_live.copy()
     req_cols = [c for c in MODEL_RAIN_COLS if c in out.columns]
+    prob_cols = [c for c in out.columns if c.startswith("prob_")]
     if req_cols:
         missing_mask = out[req_cols].isna().any(axis=1)
-        out.loc[missing_mask, ["prob_y_surge_24h", "prob_y_surge_72h"]] = float("nan")
+        if prob_cols:
+            out.loc[missing_mask, prob_cols] = float("nan")
         out["risk_available"] = ~missing_mask
     else:
         out["risk_available"] = True
@@ -331,3 +357,441 @@ def check_headroom_verified(frl, blue, orange, red, rule_lvl) -> tuple[bool, str
             f"Feed FRL={float(frl):.2f} m is below {', '.join(conflicts)} (official KSEB KSEB-Site.pdf lists Banasurasagar FRL=775.600 m) — headroom marked unverified",
         )
     return True, None
+
+
+# ---------------------------------------------------------------------------
+# Stage 4 (14-District 24h/48h) & Periyar/Pamba Hourly (6h/24h/48h) Helpers
+# ---------------------------------------------------------------------------
+import html as _html
+import json as _json
+
+PP_DATUM_FIXES = (
+    ("MANIKAL",     30.0, +75.00),
+    ("PULLAKKAYAR", 20.0, +93.465),
+    ("MADAMON",     25.0, +90.00),
+)
+
+
+def clean_live_ffs_hhs(station: str, raw_rows: list[dict], norm_info: dict) -> pd.Series:
+    """Clean raw CWC FFS HHS observations using identical pre-2026 datum & range bounds."""
+    med21 = float(norm_info["median_18_21"])
+    lo_b, hi_b = med21 - 6.0, med21 + 18.0
+    pts: dict[pd.Timestamp, list[float]] = {}
+    for item in raw_rows or []:
+        if not isinstance(item, dict):
+            continue
+        it_id = item.get("id") if isinstance(item.get("id"), dict) else {}
+        if str(it_id.get("datatypeCode") or "").strip().upper() != "HHS":
+            continue
+        ts_raw = it_id.get("dataTime")
+        val_raw = item.get("dataValue")
+        if ts_raw is None or val_raw is None:
+            continue
+        try:
+            v = float(val_raw)
+        except (TypeError, ValueError):
+            continue
+        if not math.isfinite(v) or v <= -900.0:
+            continue
+        for st_fix, thresh, off in PP_DATUM_FIXES:
+            if station == st_fix and v < thresh:
+                v += off
+        if v < lo_b or v > hi_b:
+            continue
+        dt_h = pd.to_datetime(str(ts_raw), errors="coerce")
+        if pd.isna(dt_h):
+            continue
+        dt_h = dt_h.floor("h")
+        pts.setdefault(dt_h, []).append(v)
+
+    if not pts:
+        return pd.Series(dtype=float)
+    out = pd.Series({k: float(np.median(vs)) for k, vs in pts.items()}).sort_index()
+    return out
+
+
+def compute_hourly_gauge_features(
+    station: str,
+    gauge_cfg: dict,
+    norm_info: dict,
+    hhs_series: pd.Series,
+    rain_hourly_df: pd.DataFrame,
+    now_hr: pd.Timestamp,
+    up_hhs_series: pd.Series | None = None,
+    up_norm_info: dict | None = None,
+    dam_row: dict | None = None,
+) -> dict:
+    """Build causal feature vector at decision timestamp `now_hr` matching training schema."""
+    full_idx = pd.date_range(now_hr - pd.Timedelta(days=30), now_hr, freq="1h")
+
+    # Rain features (hourly Archive+Forecast series ending at now_hr)
+    rs = rain_hourly_df.set_index("dt")["precip_mm"].reindex(full_idx)
+    if rs.isna().any():
+        rain_ok = not bool(rs.iloc[-48:].isna().any())
+        rs_clean = rs.fillna(0.0)
+    else:
+        rain_ok = True
+        rs_clean = rs
+
+    def r_sum(hours: int) -> float:
+        return float(rs_clean.iloc[-hours:].sum()) if rain_ok else float("nan")
+
+    r6 = r_sum(6)
+    r48 = r_sum(48)
+
+    # River HHS features
+    if len(hhs_series):
+        s_valid = hhs_series[hhs_series.index <= now_hr]
+    else:
+        s_valid = pd.Series(dtype=float)
+
+    if len(s_valid):
+        last_ts = s_valid.index.max()
+        age_h = max(0.0, float((now_hr - last_ts).total_seconds() / 3600.0))
+        rwl_latest = float(s_valid.loc[last_ts])
+        mu = float(norm_info["mu_18_21"])
+        sd = max(float(norm_info["sd_18_21"]), 0.15)
+        rwl_z_latest = (rwl_latest - mu) / sd
+
+        def _delta(hrs: int) -> float:
+            t_prev = last_ts - pd.Timedelta(hours=hrs)
+            sub = s_valid[(s_valid.index >= t_prev - pd.Timedelta(hours=2)) & (s_valid.index <= t_prev + pd.Timedelta(hours=2))]
+            return float(rwl_latest - sub.iloc[0]) if len(sub) else float("nan")
+
+        win24 = s_valid[s_valid.index >= now_hr - pd.Timedelta(hours=24)]
+        rwl_z_max_24h = float(((win24.max() - mu) / sd)) if len(win24) else float("nan")
+        dh_6 = _delta(6)
+        dh_12 = _delta(12)
+        dh_24 = _delta(24)
+        dh_48 = _delta(48)
+        last_ts_str = last_ts.strftime("%Y-%m-%d %H:%M IST")
+    else:
+        age_h = float("nan")
+        rwl_latest = float("nan")
+        rwl_z_latest = float("nan")
+        rwl_z_max_24h = float("nan")
+        dh_6 = dh_12 = dh_24 = dh_48 = float("nan")
+        last_ts_str = "Unavailable"
+
+    # Upstream gauge
+    up_z = float("nan")
+    up_dh6 = float("nan")
+    if up_hhs_series is not None and up_norm_info is not None and len(up_hhs_series):
+        us = up_hhs_series[up_hhs_series.index <= now_hr]
+        if len(us):
+            ut = us.index.max()
+            if (now_hr - ut).total_seconds() / 3600.0 <= 18.0:
+                uv = float(us.loc[ut])
+                umu = float(up_norm_info["mu_18_21"])
+                usd = max(float(up_norm_info["sd_18_21"]), 0.15)
+                up_z = (uv - umu) / usd
+                us_p = us[(us.index >= ut - pd.Timedelta(hours=8)) & (us.index <= ut - pd.Timedelta(hours=4))]
+                if len(us_p):
+                    up_dh6 = float(uv - us_p.iloc[0])
+
+    doy = int(now_hr.dayofyear)
+    dam_row = dam_row or {}
+    is_fresh = pd.notna(age_h) and age_h <= 14.0
+    return {
+        "station_code": gauge_cfg["station_code"],
+        "station": station,
+        "basin": gauge_cfg["basin"],
+        "district": gauge_cfg["district"],
+        "dt": now_hr.strftime("%Y-%m-%d %H:%M"),
+        "latest_obs_ist": last_ts_str,
+        "is_gauge_fresh": bool(is_fresh),
+        "rain_available": bool(rain_ok),
+        "rwl_latest": rwl_latest,
+        "rwl_z_latest": rwl_z_latest,
+        "obs_age_h": age_h,
+        "dh_6h": dh_6,
+        "dh_12h": dh_12,
+        "dh_24h": dh_24,
+        "dh_48h": dh_48,
+        "rwl_z_max_24h": rwl_z_max_24h,
+        "up_rwl_z": up_z,
+        "up_dh_6h": up_dh6,
+        "rain_1h": r_sum(1),
+        "rain_3h": r_sum(3),
+        "rain_6h": r6,
+        "rain_12h": r_sum(12),
+        "rain_24h": r_sum(24),
+        "rain_48h": r48,
+        "rain_7d": r_sum(168),
+        "rain_14d": r_sum(336),
+        "rain_30d": r_sum(720),
+        "rain_burst_6h_48h": (r6 / max(r48, 1.0)) if (pd.notna(r6) and pd.notna(r48)) else float("nan"),
+        "elevation_m": float(norm_info["median_18_21"]),
+        "sin_doy": math.sin(2 * math.pi * doy / 366.0),
+        "cos_doy": math.cos(2 * math.pi * doy / 366.0),
+        "hour_ist": int(now_hr.hour),
+        "dam_storage_pct_max": dam_row.get("dam_storage_pct_max", np.nan),
+        "dam_headroom_min_m": dam_row.get("dam_headroom_min_m", np.nan),
+        "dam_spillway_sum": dam_row.get("dam_spillway_sum", np.nan),
+        "dam_inflow_max": dam_row.get("dam_inflow_max", np.nan),
+        "dam_outflow_sum": dam_row.get("dam_outflow_sum", np.nan),
+    }
+
+
+def format_shap_plain_reasons(shap_vals: np.ndarray, feats: list[str], label_map: dict[str, str], top_k: int = 4) -> list[dict]:
+    """Return top positive/negative SHAP drivers in plain language for inline decision cards."""
+    pairs = sorted(zip(feats, shap_vals), key=lambda x: abs(float(x[1])), reverse=True)[:top_k]
+    out = []
+    for f, v in pairs:
+        fv = float(v)
+        out.append({
+            "feature": f,
+            "label": label_map.get(f, f),
+            "shap": fv,
+            "direction": "up" if fv >= 0 else "down",
+            "text": f"{'Raises' if fv >= 0 else 'Lowers'} risk: {label_map.get(f, f)} ({fv:+.2f})",
+        })
+    return out
+
+
+def build_ticker_items(
+    status_label: str,
+    is_live: bool,
+    top_dist: str,
+    top_tier: str,
+    top_48_str: str,
+    ffs_live_count: int,
+    ffs_total_count: int,
+    ffs_stale_names: list[str],
+    dam_meta: dict,
+    rain_null_count: int,
+    gdacs_info: dict,
+) -> list[dict]:
+    """Build concise ticker headline pills with honest operational warnings (no silent green)."""
+    items = [
+        {"tone": "proto", "text": "RESEARCH PROTOTYPE — Verify with IMD, KSDMA (1070/1077) & CWC portals before field action"},
+        {"tone": "risk" if top_tier in ("CRITICAL", "ALERT") else "info", "text": f"{status_label}: Highest 48h district risk = {top_dist} ({top_tier}, {top_48_str})"},
+    ]
+    if is_live:
+        if ffs_live_count == 0:
+            items.append({"tone": "warn", "text": "CWC Live River Feed: Offline/Unavailable — running Rain+Dams fallback (reduced accuracy)"})
+        elif ffs_stale_names:
+            items.append({"tone": "warn", "text": f"CWC Periyar/Pamba FFS: {ffs_live_count}/{ffs_total_count} fresh; stale/offline: {', '.join(ffs_stale_names[:3])}"})
+        else:
+            items.append({"tone": "ok", "text": f"CWC Periyar/Pamba FFS: {ffs_live_count}/{ffs_total_count} live gauges online (6h/24h/48h model active)"})
+        if not dam_meta.get("available"):
+            items.append({"tone": "warn", "text": "KSEB Dams: Feed unavailable (other/Irrigation dams not covered)"})
+        elif dam_meta.get("is_stale") or dam_meta.get("missing_dams"):
+            miss_txt = f"; missing: {', '.join(dam_meta['missing_dams'])}" if dam_meta.get("missing_dams") else ""
+            items.append({"tone": "warn", "text": f"KSEB Dams ({dam_meta.get('last_update', '?')}): stale or incomplete{miss_txt}; Irrigation dams not covered"})
+        if rain_null_count > 0:
+            items.append({"tone": "warn", "text": f"Open-Meteo Rain: missing hours in {rain_null_count} district(s) marked Risk unavailable"})
+        gstat = gdacs_info.get("status", "unavailable")
+        if gstat == "active":
+            names = ", ".join(s["name"] for s in gdacs_info.get("storms", []))
+            items.append({"tone": "risk", "text": f"GDACS NIO Cyclone Active: {names} (context only)"})
+        elif gstat == "unavailable":
+            items.append({"tone": "warn", "text": "GDACS Cyclone Feed: Data unavailable"})
+    items.append({"tone": "info", "text": "Scope: River-gauge surge readiness (6h/24h/48h) — excludes landslides, urban drains & unlogged releases"})
+    return items
+
+
+def build_ticker_html(items: list[dict]) -> str:
+    """Render compact moving headline bar with clean pause-on-hover and escaped text."""
+    tone_colors = {
+        "proto": ("#0F172A", "#F8FAFC", "#F59E0B"),
+        "risk":  ("#B91C1C", "#FFFFFF", "#FCA5A5"),
+        "warn":  ("#92400E", "#FEF3C7", "#F59E0B"),
+        "ok":    ("#065F46", "#ECFDF5", "#34D399"),
+        "info":  ("#1E3A8A", "#EFF6FF", "#60A5FA"),
+    }
+    pills = []
+    for it in items:
+        bg, fg, brd = tone_colors.get(it.get("tone", "info"), tone_colors["info"])
+        txt = _html.escape(str(it.get("text", "")))
+        pills.append(
+            f"<span class='tk-item' style='background:{bg};color:{fg};border-left:3px solid {brd};'>{txt}</span>"
+        )
+    track = "".join(pills)
+    return f"""
+<style>
+.tk-wrap {{
+  width: 100%; overflow: hidden; background: #0B1220; border: 1px solid #1E293B;
+  border-radius: 8px; padding: 6px 0; margin: 4px 0 10px 0;
+  font-family: system-ui, -apple-system, Segoe UI, sans-serif;
+}}
+.tk-track {{
+  display: inline-flex; white-space: nowrap; gap: 14px;
+  animation: tk-scroll 48s linear infinite;
+}}
+.tk-wrap:hover .tk-track {{ animation-play-state: paused; }}
+.tk-item {{
+  display: inline-block; padding: 4px 12px; border-radius: 4px;
+  font-size: 13px; font-weight: 600; letter-spacing: 0.1px;
+}}
+@keyframes tk-scroll {{
+  0% {{ transform: translateX(0); }}
+  100% {{ transform: translateX(-50%); }}
+}}
+@media (prefers-reduced-motion: reduce) {{
+  .tk-track {{ animation: none; flex-wrap: wrap; white-space: normal; padding: 0 8px; }}
+}}
+</style>
+<div class="tk-wrap" title="Hover to pause live headlines">
+  <div class="tk-track">{track}{track}</div>
+</div>
+"""
+
+
+def build_district_leaflet_html(
+    sel_dist: str,
+    dist_feat: dict,
+    taluk_feats: list[dict],
+    lsgd_feats: list[dict],
+    river_feats: list[dict],
+    gauge_pts: list[dict],
+    dam_pts: list[dict],
+    dist_color: str,
+    dist_tier: str,
+    dist_prof: dict | None = None,
+) -> str:
+    """Build standalone interactive Leaflet map HTML for St.iframe (zero new pip packages).
+
+    Overlays ODbL 1.0 Taluk, LSGD/Panchayat, and River layers alongside CWC gauges & KSEB dams.
+    """
+    prof = dist_prof or {}
+    r24_med = prof.get("median_24h_rain_surge_mm")
+    r48_med = prof.get("median_48h_rain_surge_mm")
+    rain_ref = f"Dist. median surge rain: 24h={r24_med}mm, 48h={r48_med}mm" if r24_med is not None else "Dist. rain threshold: see Audit tab"
+
+    dist_fc = {"type": "FeatureCollection", "features": [dist_feat]}
+    taluk_fc = {"type": "FeatureCollection", "features": taluk_feats}
+    lsgd_fc = {"type": "FeatureCollection", "features": lsgd_feats}
+    river_fc = {"type": "FeatureCollection", "features": river_feats}
+
+    safe_meta = {
+        "district": sel_dist,
+        "tier": dist_tier,
+        "color": dist_color,
+        "rain_ref": rain_ref,
+        "gauges": gauge_pts,
+        "dams": dam_pts,
+    }
+
+    return f"""<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<style>
+  html, body, #map {{ margin: 0; padding: 0; width: 100%; height: 100%; font-family: system-ui, sans-serif; }}
+  .info-badge {{
+    background: rgba(255,255,255,0.92); padding: 5px 8px; border-radius: 5px;
+    font-size: 11px; color: #1E293B; border: 1px solid #CBD5E1; max-width: 240px;
+  }}
+</style>
+</head>
+<body>
+<div id="map"></div>
+<script>
+const META = {_json.dumps(safe_meta)};
+const DIST_FC = {_json.dumps(dist_fc)};
+const TALUK_FC = {_json.dumps(taluk_fc)};
+const LSGD_FC = {_json.dumps(lsgd_fc)};
+const RIVER_FC = {_json.dumps(river_fc)};
+
+function esc(s) {{
+  return String(s ?? '').replace(/[&<>"']/g, c => ({{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}}[c]));
+}}
+
+const map = L.map('map', {{ zoomControl: true, preferCanvas: true }});
+L.tileLayer('https://{{s}}.basemaps.cartocdn.com/light_all/{{z}}/{{x}}/{{y}}{{r}}.png', {{
+  maxZoom: 17,
+  attribution: '&copy; OpenStreetMap (ODbL) &copy; CARTO'
+}}).addTo(map);
+
+const distLayer = L.geoJSON(DIST_FC, {{
+  style: () => ({{ color: '#0F172A', weight: 2.5, fillColor: META.color, fillOpacity: 0.14 }}),
+}}).addTo(map);
+
+const talukLayer = L.geoJSON(TALUK_FC, {{
+  style: f => {{
+    const low = f.properties && f.properties.lowland_flag;
+    return {{ color: '#475569', weight: 1.3, dashArray: '3,3', fillColor: low ? '#F59E0B' : '#94A3B8', fillOpacity: low ? 0.22 : 0.05 }};
+  }},
+  onEachFeature: (f, layer) => {{
+    const p = f.properties || {{}};
+    const elev = (p.elev_m !== null && p.elev_m !== undefined) ? (p.elev_m + ' m') : 'N/A';
+    const lowTxt = p.lowland_flag ? 'Lowland (<=15m DEM exposure)' : 'Upland/Midland';
+    layer.bindTooltip(
+      `<b>Taluk: ${{esc(p.taluk)}}</b><br>Parent Alert: ${{esc(META.district)}} (${{esc(META.tier)}})<br>Centroid Elev: ${{esc(elev)}} · ${{lowTxt}}<br>${{esc(META.rain_ref)}}<br><i>Sub-district probabilities not validated</i>`
+    );
+  }}
+}}).addTo(map);
+
+const lsgdLayer = L.geoJSON(LSGD_FC, {{
+  style: f => {{
+    const low = f.properties && f.properties.lowland_flag;
+    return {{ color: '#64748B', weight: 0.8, fillColor: low ? '#FB923C' : '#CBD5E1', fillOpacity: low ? 0.20 : 0.03 }};
+  }},
+  onEachFeature: (f, layer) => {{
+    const p = f.properties || {{}};
+    const elev = (p.elev_m !== null && p.elev_m !== undefined) ? (p.elev_m + ' m') : 'N/A';
+    layer.bindTooltip(
+      `<b>${{esc(p.lsgd)}}</b> (${{esc(p.lsgd_type)}})<br>Elev: ${{esc(elev)}} · Parent District: ${{esc(META.district)}}<br><i>Historical/DEM exposure context only</i>`
+    );
+  }}
+}});
+
+const riverLayer = L.geoJSON(RIVER_FC, {{
+  style: () => ({{ color: '#0284C7', weight: 2.2, opacity: 0.85 }}),
+  onEachFeature: (f, layer) => {{
+    layer.bindTooltip(`River: ${{esc((f.properties || {{}}).river)}} (OSM ODbL)`);
+  }}
+}}).addTo(map);
+
+const gaugeGroup = L.layerGroup().addTo(map);
+META.gauges.forEach(g => {{
+  const col = g.color || '#2563EB';
+  const m = L.circleMarker([g.lat, g.lon], {{
+    radius: g.primary ? 8 : 6,
+    color: '#FFFFFF', weight: 2, fillColor: col, fillOpacity: 0.95
+  }}).addTo(gaugeGroup);
+  m.bindPopup(
+    `<b>${{esc(g.name)}} (CWC Gauge)</b><br>${{esc(g.summary || '')}}`
+  );
+  m.bindTooltip(`${{esc(g.name)}}: ${{esc(g.short || '')}}`);
+}});
+
+const damGroup = L.layerGroup().addTo(map);
+META.dams.forEach(d => {{
+  const col = d.color || '#7C3AED';
+  const m = L.circleMarker([d.lat, d.lon], {{
+    radius: 6, color: '#1E1B4B', weight: 1.5, fillColor: col, fillOpacity: 0.95
+  }}).addTo(damGroup);
+  m.bindPopup(`<b>${{esc(d.name)}} (KSEB Dam)</b><br>${{esc(d.summary || '')}}`);
+  m.bindTooltip(`Dam: ${{esc(d.name)}}`);
+}});
+
+L.control.layers(null, {{
+  'Taluks (ODbL, Lowland<=15m tint)': talukLayer,
+  'Panchayats / LSGDs (ODbL)': lsgdLayer,
+  'Major Rivers (ODbL)': riverLayer,
+  'CWC River Gauges': gaugeGroup,
+  'KSEB Hydel Dams': damGroup,
+}}, {{ collapsed: true }}).addTo(map);
+
+const note = L.control({{ position: 'bottomleft' }});
+note.onAdd = () => {{
+  const d = L.DomUtil.create('div', 'info-badge');
+  d.innerHTML = '<b>Exposure Note:</b> Amber tint marks lowland DEM <=15m centroids (ODbL boundaries). Alerts apply at District / CWC Gauge level.';
+  return d;
+}};
+note.addTo(map);
+
+try {{
+  map.fitBounds(distLayer.getBounds(), {{ padding: [16, 16] }});
+}} catch (e) {{
+  map.setView([10.1, 76.5], 9);
+}}
+</script>
+</body>
+</html>"""
+
