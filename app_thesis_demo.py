@@ -12,6 +12,7 @@ Kerala River-Surge & DDMA Decision Console (Stage 4: 6h / 24h / 48h Rolling Aler
 
 from __future__ import annotations
 
+import concurrent.futures
 import json
 import math
 import os
@@ -428,12 +429,13 @@ def fetch_live_feeds(centroids_json: str):
 
 @st.cache_data(ttl=600)
 def fetch_live_cwc_ffs_periyar_pamba():
-    """Fetch near-live CWC Flood Forecasting hourly HHS observations for all 9 Periyar & Pamba gauges."""
+    """Fetch near-live CWC Flood Forecasting hourly HHS observations in parallel (max ~6s)."""
     now_ist = datetime.now(timezone(timedelta(hours=5, minutes=30)))
     since_iso = (now_ist - timedelta(days=5)).strftime("%Y-%m-%dT00:00:00")
     raw_by_station = {}
     errors_by_station = {}
-    for g in PERIYAR_PAMBA_GAUGES:
+
+    def _one(g):
         code = g["station_code"]
         st_name = g["station"]
         spec = {
@@ -459,17 +461,21 @@ def fetch_live_cwc_ffs_periyar_pamba():
                 CWC_FFS_DATA_URL,
                 params={"specification": json.dumps(spec, separators=(",", ":"))},
                 headers=CWC_FFS_HEADERS,
-                timeout=12,
+                timeout=(5, 6),
             )
             if r.status_code != 200:
-                errors_by_station[st_name] = f"HTTP {r.status_code}"
-                raw_by_station[st_name] = []
-            else:
-                arr = r.json()
-                raw_by_station[st_name] = arr if isinstance(arr, list) else []
+                return st_name, [], f"HTTP {r.status_code}"
+            arr = r.json()
+            return st_name, (arr if isinstance(arr, list) else []), None
         except Exception as exc:
-            errors_by_station[st_name] = type(exc).__name__
-            raw_by_station[st_name] = []
+            return st_name, [], type(exc).__name__
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=len(PERIYAR_PAMBA_GAUGES)) as pool:
+        for st_name, rows, err in pool.map(_one, PERIYAR_PAMBA_GAUGES):
+            raw_by_station[st_name] = rows
+            if err:
+                errors_by_station[st_name] = err
+
     return raw_by_station, errors_by_station, now_ist.strftime("%Y-%m-%d %H:%M IST")
 
 
@@ -871,6 +877,7 @@ def build_live_stage4_and_gauges(
     dam_meta["ffs_live_count"] = ffs_live_count
     dam_meta["ffs_total_count"] = len(PERIYAR_PAMBA_GAUGES)
     dam_meta["ffs_stale_names"] = ffs_stale_names
+    dam_meta["ffs_errors"] = dict(ffs_errors)
 
     # Safe local live audit log
     try:
@@ -1022,6 +1029,13 @@ with ctrl_c4:
             st.caption(f"CWC Periyar/Pamba FFS checked: `{ffs_checked_ist}` · Live fresh (<=14h): `{n_ok_ffs}/{n_tot_ffs}`")
             if dam_meta.get("ffs_stale_names"):
                 st.warning("Stale/offline FFS gauges (using No-River fallback): " + ", ".join(dam_meta["ffs_stale_names"]))
+            if dam_meta.get("ffs_errors"):
+                err_summary = ", ".join(f"{k}: {v}" for k, v in list(dam_meta["ffs_errors"].items())[:4])
+                more = f" (+{len(dam_meta['ffs_errors']) - 4} more)" if len(dam_meta["ffs_errors"]) > 4 else ""
+                st.caption(
+                    f"CWC FFS fetch errors (`{err_summary}{more}`). "
+                    "*Note:* `ffs.india-water.gov.in` often times out or blocks non-India cloud IPs (e.g. Streamlit Cloud), while running directly from an Indian network."
+                )
             st.caption(f"KSEB Dam Feed ({dam_src}): `{dam_meta['last_update']}`" + (f" ({dam_meta['age_hours']}h old)" if dam_meta.get("age_hours") is not None else ""))
             if dam_meta.get("is_stale"):
                 st.warning("KSEB dam feed is >24h old or unavailable; Irrigation Dept & unlogged dams are not covered.")
