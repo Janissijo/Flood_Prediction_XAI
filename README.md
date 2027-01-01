@@ -1,75 +1,94 @@
-# Kerala River Flood & DDMA Decision-Support System (2018–2025)
+# Kerala River-Surge & DDMA Decision Console (`6h / 24h / 48h`)
 
-M.Sc. Data Science Thesis Project and Operational Decision-Support Prototype across all 14 districts of Kerala.
+M.Sc. Data Science Thesis Project and Operational Decision-Support Prototype across Kerala's **14 districts** and **9 CWC Periyar & Pamba river gauges**.
 
 **Live Streamlit App:** https://janissijo-flood-prediction-xai-app-thesis-demo-mzrkfa.streamlit.app/
 
 ---
 
-## Evolution from Phase 1 Feasibility Study to Current Operational System
+## System Evolution (`Phase 1` -> `Phase 2.1` -> `Stage 4`)
 
-This repository contains **both** the initial `2018–2021` thesis feasibility pipeline (`Phase 1`) and the extended `2018–2025` operational river-surge system (`Phase 2.1` + `Phase 2.2`) deployed in [app_thesis_demo.py](app_thesis_demo.py):
+1. **Phase 1 — `2018–2021` Thesis Feasibility Baseline (`src/01`–`src/07`):**
+   - **Architecture:** Stage 1 PyTorch LSTM rainfall forecaster (`30d` CHIRPS sequences) feeding Stage 2 XGBoost (`25` features combining CHIRPS burst metrics, API `r = 0.94`, CWC z-scores, and static topography) against KSDMA severity labels (`0–3`).
+   - **Finding:** Same-day test `PR-AUC` on `2021` was `0.0471` (`0/4` Class 3 recall), dropping to `0.0191` at `t+3` due to CHIRPS processing lag, API collinearity, and mixed landslide/advisory labels.
+   - **Note on LSTM:** The Stage 1 PyTorch LSTM belongs strictly to this `2018–2021` feasibility baseline and is **not** used in the deployed XGBoost models (`Phase 2.1` or `Stage 4`).
 
-1. **Phase 1 — `2018–2021` Feasibility Baseline (`src/01`–`src/07`):**
-   - **Architecture:** Stage 1 PyTorch LSTM rainfall forecaster (`30d` CHIRPS sequences) feeding Stage 2 XGBoost (`25` features combining CHIRPS burst metrics, Antecedent Precipitation Index API `r = 0.94`, CWC z-scores, and static topography) against KSDMA multi-class disaster labels (`0–3`).
-   - **Finding:** Same-day test PR-AUC on `2021` was `0.0471` (`0/4` Class 3 recall), decaying to `0.0191` at `t+3`. Root causes were `CHIRPS` processing lag, `API` collinearity with rolling rainfall, mixed landslide/flood labels, and uniform `2021` advisory contamination.
-   - **Note on LSTM:** The Stage 1 PyTorch LSTM belongs strictly to this `2018–2021` feasibility baseline. It is **not** used in the final Phase 2.1 operational model, which replaces LSTM-predicted rain with Open-Meteo precipitation and direct XGBoost inference.
+2. **Phase 2.1 & 2.2 — Unified Daily District System & Rainfall Audit (`src/12`–`src/18`):**
+   - Shifted targets from noisy impact reports to gauge-defined CWC river surges (`Q >= +2.0σ` or rain-confirmed `RWL >= +2.5σ`), adding **2x River-Dropout** (`with_river` vs `no_river` calibration on `2022`) and **14-day causal adaptive forecast calibration** (`Phase 2.2`, reducing `2025` Next-72h expected rainfall bias from `-39.5%` to `-0.4%`).
 
-2. **Phase 2.1 — Unified River-Dropout River-Surge System (`src/12`–`src/15`, Current Deployed Models):**
-   - **Targets:** Gauge-defined CWC river surges (`Q >= +2.0 sigma` or rain-confirmed `RWL >= +2.5 sigma` with `7d rain >= 50 mm`) at `+24h` (`y_surge_24h`) and `+72h` (`y_surge_72h`). *(Note: `y_hazard_72h` also trained on `2018–2022` `CWC + KSDMA + IFI v3.0`, whereas the Streamlit app scores `y_surge_24h` and `y_surge_72h` consistently through `2025`.)*
-   - **Features (`31` total in `outputs/models/phase2_1_calibration.json`):**
-     - **Open-Meteo Rain & Seasonality (`11`) + Static Topography (`4`):** `rain_1d..30d_sum`, `rain_burst_ratio`, `rain_zscore`, `water_balance_1d`, `sin_doy`, `cos_doy`, `elevation`, `slope`, `hand`, `twi`.
-     - **Extended KSEB Dam Features (`8`):** `dam_storage_pct_max`, `dam_headroom_min_m`, `dam_alert_tier_max`, `dam_spillway_sum`, `dam_rule_headroom_min_m`, `dam_inflow_max`, `dam_outflow_sum`, `dam_net_inflow_max` (from `Data/dams_cache/kseb`, `2020–2025`, after repairing decimal-shift typos and malformed dates).
-     - **CWC River Telemetry (`8`):** `river_rwl_z_max`, `river_rwl_z_mean`, `river_q_z_max`, `river_q_z_mean`, `river_rwl_rise_1d`, `river_rwl_rise_3d`, `river_q_rise_1d`, `river_q_rise_3d` (combining Basin `031` and Basin `009` Cauvery, using `station_datum_shifts.csv`).
-   - **River-Dropout & Split Discipline:**
-     - **Train (`2018–2021`):** `2x` River-Dropout copies (one with `river_*` intact, one with all `8` `river_*` columns set to `NaN`). All rainfall/river normalization bounds fit strictly on `<= 2021-12-31`.
-     - **Validation & Calibration (`2022` only):** Feature selection (`2022` ablation) and **separate Platt scaling** for `River-Present` vs `River-Missing` inputs.
-     - **Once-Only Holdout Test (`2025`, `5,110` rows):**
-       - *Next-24h River Surge:* `PR-AUC = 0.6120` (`ROC-AUC = 0.9539`) with rivers present; **`0.2988`** (`ROC-AUC = 0.8935`, up from `0.1653` without dropout) when river gauges are missing.
-       - *Next-72h River Surge:* `PR-AUC = 0.5765` (`ROC-AUC = 0.9196`) with rivers present; **`0.3872`** (`ROC-AUC = 0.8760`, up from `0.2975` without dropout) when river gauges are missing.
-       - *Tier Event Rates on 2025 (`72h`, River Present):* Normal (`<15%`) `2.95%` -> Watch (`15–34%`) `23.79%` -> Alert (`35–59%`) `41.78%` -> Critical (`>=60%`) `72.36%`.
-       - *Ablation Insight:* River gauges provide most of the predictive skill; KSEB dams and antecedent rain add value mainly when river gauges are absent.
-
-3. **Phase 2.2 — Causal 14-Day Adaptive Rainfall Calibration (`src/16`, `src/18`):**
-   - Raw Open-Meteo NWP forecasts under-predicted `2025` Pre-Monsoon (`-40.4%`) and SW Monsoon (`-52.1%`) rainfall while shifting near-neutral in late `2025` NE Monsoon (`+6.6%`).
-   - Applying a causal 14-day rolling realized-vs-forecast adjustment (`[t-14..t-1]`, blended 50/50 district + statewide) in `2025` out-of-time evaluation reduced Next-72h expected rainfall bias from `-39.5%` (`16.79 vs 27.74 mm`) to **`-0.4%`** (`27.62 vs 27.74 mm`) and raised `>=50 mm / 72h` hit rate from `35.7%` to **`59.8%` (`CSI = 0.479`)**.
+3. **Stage 4 (Current Operational Console) — Rolling `6h / 24h / 48h` Alerts (`src/22`–`src/25`):**
+   - Replaced `72h` alerts with shorter **`24h` / `48h`** models across all 14 districts ([src/22_build_14dist_48h_models.py](src/22_build_14dist_48h_models.py)), trained on `2018–2023`, Platt-calibrated on `2024`, checked on `2025` Dev and `2026` Test:
+     - **14-District `2026` (`stage4_dist_eval_2025_2026.csv`):**
+       - *24h `With-River` (`No-Dams`):* `AP = 0.7550`, `F1 = 0.6802`, `Event Recall = 56.1%` (vs `Rule: Today River Z` `AP = 0.6393`).
+       - *48h `With-River` (`No-Dams`):* `AP = 0.7110`, `F1 = 0.6327`, `Event Recall = 60.0%` (vs `Rule: Today River Z` `AP = 0.5852`).
+       - *Live Fallback (`No-River (Dams)`):* `24h AP = 0.4105` / `48h AP = 0.4762` (vs `Rule: Rain 3d` `0.2675 / 0.2942`).
+   - Added **Hourly `6h / 24h / 48h` Gauge Models across 9 CWC Periyar & Pamba Stations** (`NEELEESWARAM`, `VANDIPERIYAR`, `ARANGALI`, `MALAKKARA`, `MADAMON`, `MANIKAL`, `KALLOOPPARA`, `THUMPAMON`, `PULLAKKAYAR` — [src/23](src/23_fetch_build_hourly_periyar_pamba.py), [src/24](src/24_train_eval_hourly_periyar_pamba.py)):
+     - Combines live CWC Flood Forecasting (`ffs.india-water.gov.in`) hourly `HHS` water height, upstream gauge readings, KSEB dam storage/inflow/outflow/spillway, and hourly Open-Meteo precipitation (zero discharge `HQ0` dependency).
+     - **`2026` (`hourly_pp_eval_2025_2026.csv`):** `With-River` achieves `AP = 0.9737 (6h) / 0.8715 (24h) / 0.7901 (48h)`, catching `9/9 (100%)` events (`F1 = 0.9333 / 0.8249 / 0.6360`, beating continuous `Rule: Current RWL_Z` AP `0.9435 / 0.8088 / 0.6875`). If a gauge is `>14h` old/offline, it falls back automatically to `No-River` (`AP = 0.316 / 0.3036 / 0.3373`).
 
 ---
 
 ## Streamlit Console (`app_thesis_demo.py`)
 
-Run locally (`streamlit run app_thesis_demo.py`):
+Run locally:
+```bash
+streamlit run app_thesis_demo.py
+```
 
-1. **Tab 1 — `Map & District Focus`:**
-   - **Replay (`2018–2025`):** Interactive 14-district Kerala choropleth map -> click/select any district for a zoomed district view with pinned CWC gauges & KSEB dams, calibrated readiness tier, live `shap.TreeExplainer` bar chart, and 21-day rainfall/risk timeline.
-   - **Live Operations (`Open-Meteo + KSEB`):** Uses live Open-Meteo `1:1` rainfall + KSEB dam data under **River-Missing** calibration, displays 14-day bias-adjusted Next-72h expected rain, flags stale KSEB feeds (`>24 hours old`), reports missing dam levels/spillways explicitly as `"unavailable"`, names KSEB dams at Blue/Orange/Red stage or open spillway with downstream basin notes, links directly to official **IMD Kerala Warnings**, **KSDMA**, and **CWC Flood Portal**, and shows a **display-only GDACS North Indian Ocean cyclone panel** (`none` / `data unavailable` / official GDACS track).
-2. **Tab 2 — `Visual Patterns & SHAP`:** Global SHAP drivers (`River Gauges Online` vs `River Gauges Missing`), feature correlations, district surge rainfall profiles, 2025 seasonal expected-rain calibration, and physical KSEB catchment rain-gauge checks.
-3. **Tab 3 — `Audit & Sealed 2025 Test`:** Complete `2025` holdout metrics, River-Dropout ablation & calibration reliability figures, `2022` validation tables, and `station_datum_shifts.csv`.
-
----
-
-## Key Limitations & Operational Scope
-- **Decision-Support Only:** Outputs are research decision-support signals for gauge-defined river surges (`CWC Q/RWL`), **not** official disaster warnings. Always follow **IMD**, **KSDMA**, and **CWC** bulletins.
-- **Same-Day Evaluation Latency:** Historical `2018–2025` benchmarks assume same-day observed weather, river, and dam values. In live operations, CWC river telemetry is unavailable online (requiring River-Missing calibration), and external KSEB dam feeds may be stale (`>24h`) or incomplete.
-- **Unmodeled Hazards:** The model does **not** forecast hillslope landslides, localized urban drainage blockages, cloudbursts smaller than district/station scale, or unlogged spillway gate-opening schedules.
-- **Partial Dam Coverage:** Live dam features and alerts cover tracked **KSEB hydel dams** only (17–18 structures); Kerala Irrigation Department dams and interstate reservoirs are not covered in the historical/live ML feed.
-- **IFI Overlay Cutoff:** `India Flood Inventory v3.0` (`y_hazard_72h` overlay) ends on `2023-09-12`; `2024` and `2025` target evaluation uses continuous CWC river-surge labels only.
-- **Display-Only Cyclone Panel:** The GDACS North Indian Ocean cyclone box is purely informational awareness and does not alter model features, probabilities, or alert tiers.
+1. **Top Moving Headline Ticker & Sensor Health Popover:** Compact single-line scrolling status bar (`st.iframe`) plus a 1-click `Sensors` popover surfacing CWC FFS gauge lags (`<=14h` fresh vs fallback), KSEB stale/missing dam flags, Banasura Sagar unverified-headroom notes, Open-Meteo missing-rain guards (`Risk unavailable`), and official **IMD**, **KSDMA**, and **CWC FFS** links.
+2. **Tab 1 — `Operations Monitor (6h / 24h / 48h)`:**
+   - **Zoomable Leaflet District Map:** Esri `World_Topo_Map` + Esri `Satellite` toggle overlaid with **ODbL 1.0** boundaries (`76` Taluks, `1,034` Panchayats/LSGDs, `141` river channels) and Copernicus 90m DEM `<=15m` lowland exposure shading (`CC BY 4.0`), plus clickable CWC river gauges and KSEB hydel dams.
+   - **Decision Card & Plain-English SHAP:** Calibrated `24h / 48h` district tiers, `6h / 24h / 48h` Periyar/Pamba live gauge cards, top directional `shap.TreeExplainer` drivers (*"Why this alert?"*), KSEB dam stage/gate callouts (`Blue / Orange / Red` / open spillway vs `"status unknown or stale"`), pre-2025 `70 mm` complete-3-day rain second check, historical district/gauge surge rainfall profiles, and auto-collapsed GDACS cyclone awareness (`display-only`).
+   - **Replay (`2018–2026`):** Inspect historical events at any date and `02/08/14/20 IST` synoptic slot.
+3. **Tab 2 — `Thesis Audit & Historical Thresholds`:** Side-by-side `2025` Dev and `2026` Test scoreboards for both `14-District` (`24h/48h`) and `Periyar/Pamba Hourly` (`6h/24h/48h`) models, historical district & gauge surge rainfall tables, and documented datum shift rules.
 
 ---
 
-## Repository Guide & Legacy / Superseded Files
+## Automated 2027 Prospective Data Collection (`.github/workflows/`)
 
-- **Current Operational Files:**
-  - `app_thesis_demo.py`, `requirements.txt`
-  - `src/12_fetch_2025_open_meteo.py`, `src/13_build_unified_2018_2025.py`, `src/14_select_features_2022_only.py`, `src/15_train_freeze_and_eval_2025.py`, `src/16_fetch_previous_runs_rain.py`, `src/18_eval_adaptive_rain_2025.py`
-  - `Data/phase2_1_*`, `Data/kerala_districts_wgs84.geojson`, `Data/kerala_sensors_map.json`, `Data/dams_cache/live.json`
-  - `outputs/models/phase2_1_*`, `outputs/tables/phase2_1_*`, `outputs/tables/phase2_2_*`, `outputs/tables/station_datum_shifts.csv`, `outputs/figures/phase2_1_*`, `outputs/figures/phase2_2_*`
-- **Thesis Phase 1 Baseline (Kept for `2018–2021` Chapter Reference):**
-  - `src/01_clean_chirps.py` – `src/07_train_xgboost_horizon_eval.py`, `outputs/models/lstm_stage1.pt`, `xgb_stage2_*.json`, `outputs/tables/stage1_*`, `stage2_*`, `outputs/RESULTS_SUMMARY.md`
-- **Old / Superseded / Scratch Files (Unused by the Current Live App):**
-  - `app_v3.py` — early hardcoded UI mockup (not connected to trained models).
-  - `docs/index.html`, `docs/data/models.json`, `docs/data/replay_2021.json` — legacy static JS viewer for the `2018–2021` Phase 1 baseline only.
-  - `src/08`–`src/11`, `Data/phase2_scored_2018_2024.parquet`, `Data/phase2_norm_stats.json`, `outputs/models/phase2_*.json`, `outputs/tables/phase2_*.csv`, `outputs/figures/phase2_*.png`, `outputs/DDMA_PRESENTATION_GUIDE.md` — earlier `2018–2024` Phase 2.0 intermediate snapshot superseded by `phase2_1_*`.
-  - `src/17_train_and_eval_rainfall_calibrator.py` — static `2024` rainfall calibrator experiment superseded by `src/18_eval_adaptive_rain_2025.py`.
-  - Root utility scripts/notes (`audit_fetch.py`, `check_events.py`, `check_reports.py`, `cmd code.txt`, `cwc_table.md`, `kerala_sw_table.md`, `fetch_ksdma.py`, `generate_agency_tables.py`, `generate_final_report.py`, `match_stations.py`, `parse_html_links.py`, `src/diagnostic_check.py`, `verification_report.md`).
+- [src/collect_daily_2027.py](src/collect_daily_2027.py): Immutable snapshot collector writing to the private `kerala-flood-data-2027` repository (`DATA_REPO` / `DATA_REPO_TOKEN`):
+  - **Daily (`daily_collect_2027.yml`):** Open-Meteo Forecast & Archive, KSEB live dam snapshots, and NWDP CWC 14-day river deltas (strictly avoiding GitHub timeouts on full CSV syncs).
+  - **4x-Daily Intraday (`collect_warnings_intraday.yml`):** Official **IMD district warnings** (WFS raw color codes + issue time), **NDMA SACHET** Kerala RSS/CAP alerts, and near-live **CWC FFS Periyar & Pamba** `HHS` / reservoir readings at `~09:10, 14:10, 18:40, 22:40 IST`.
+
+---
+
+## Key Limitations & Honest Scope
+- **Research Prototype Only:** Outputs indicate gauge-defined river surges, **not** official government warnings. Always verify with **IMD**, **KSDMA**, and **CWC**.
+- **Unmodeled Hazards:** Excludes hillslope landslides, urban drainage blockages, cloudbursts below gauge/district resolution, and unlogged dam gate schedules.
+- **No Unvalidated Sub-District Forecasts:** Taluk and Panchayat/LSGD layers + `<=15m DEM` shading show **exposure context only**; alerts and probabilities are validated strictly at District and CWC Gauge scale.
+- **Statewide Live River Gap:** Outside the 9 CWC FFS Periyar/Pamba stations, live 14-district predictions run under `No-River (Rain + Dams)` mode, which has substantially lower precision than `With-River` mode.
+- **Sealed Prospective Verification:** True real-time operational evaluation (against frozen daily NWP forecasts and archived IMD warnings) is scheduled prospectively across the **2027 monsoon** via the automated collector.
+
+---
+
+## Repository Structure
+
+```text
+FLOOD/
+├── app_thesis_demo.py                 # Streamlit Decision Console (6h / 24h / 48h)
+├── live_helpers.py                    # Validation guards, ticker/Leaflet builders, FFS & audit logging
+├── requirements.txt                   # App & ML dependencies
+├── .github/workflows/                 # Daily & 4x-daily 2027 automated data collectors
+├── Data/
+│   ├── boundaries/                    # ODbL 1.0 Taluk/LSGD/River GeoJSONs & surge profiles + ATTRIBUTION_ODbL.md
+│   ├── hourly_periyar_pamba/          # Scored 2018-2026 hourly archive & gauge norm/surge stats
+│   ├── stage4_dist_48h_scored_2018_2026.parquet
+│   ├── phase2_1_*                     # Phase 2.1 verification assets & static GeoJSON/sensor coords
+│   └── dams_cache/live.json           # Fallback KSEB snapshot
+├── outputs/
+│   ├── models/                        # Stage 4 (stage4_dist_*), Hourly (hourly_pp_*), Phase 2.1 & Stage 1 models
+│   ├── tables/                        # Evaluation CSVs (stage4_dist_eval_2025_2026.csv, hourly_pp_eval_2025_2026.csv, etc.)
+│   └── *.md                           # Evaluation & verification audit reports
+├── src/
+│   ├── 01..07*.py                     # Phase 1 baseline (2018-2021 LSTM + XGBoost)
+│   ├── 12..18*.py                     # Phase 2.1/2.2 unified dataset, 2022 selection, 2025 eval & rain calibration
+│   ├── 22_build_14dist_48h_models.py  # Stage 4 14-district 24h/48h training & evaluation
+│   ├── 23_fetch_build_hourly_periyar_pamba.py
+│   ├── 24_train_eval_hourly_periyar_pamba.py
+│   ├── 25_fetch_odbl_boundaries.py    # ODbL Taluk/LSGD/Rivers + Copernicus 90m DEM loader
+│   └── collect_daily_2027.py          # 2027 daily & intraday collector (Forecast, NWDP, KSEB, IMD/SACHET, CWC FFS)
+└── tests/
+    ├── test_stage1_app.py             # Stage 1 safety/logging/KPI regression tests
+    ├── test_collect_daily_2027.py     # Collector & IMD/SACHET/CWC FFS snapshot tests
+    └── test_stage4_ui_and_hourly.py   # Hourly causality, ticker/Leaflet, missing-rain guard & AppTest
+```

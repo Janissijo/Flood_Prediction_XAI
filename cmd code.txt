@@ -1,3 +1,0 @@
-conda activate flood_env
-
-jupyter notebook
