@@ -773,6 +773,120 @@ class TestDailyCollector2027(unittest.TestCase):
                 self.assertEqual([r["status"] for r in res3], ["UNCHANGED_SKIPPED", "UNCHANGED_SKIPPED"])
                 self.assertEqual(res3[1]["cap_xml_saved"], 0)
 
+    def test_cwc_ffs_periyar_pamba_collects_dedups_preserves_nulls_and_flags_stale_or_failed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            data_dir = Path(tmp) / "data"
+            cent_path = Path(tmp) / "centroids.json"
+            cent_path.write_text(json.dumps(_make_centroids(2)), encoding="utf-8")
+
+            now1 = datetime(2027, 1, 1, 17, 30, tzinfo=timezone.utc)  # 23:00 IST
+            fresh_ts = "2027-01-01T21:00:00"  # 2h old -> OK
+            stale_ts = "2027-01-01T11:00:00"  # 12h old -> STALE (>6h)
+
+            def make_ffs_payload(st_code, val_hhs=1.25, make_stale=False, include_null=False):
+                ts = stale_ts if make_stale else fresh_ts
+                rows = [
+                    {"id": {"stationCode": st_code, "datatypeCode": "HHS", "dataTime": ts}, "dataValue": None if include_null else val_hhs},
+                    {"id": {"stationCode": st_code, "datatypeCode": "HZS", "dataTime": ts}, "dataValue": 99.9},  # filtered out
+                    # Sentinel at older 19:00 time, or fresh sentinel on stale stations (must NEVER mask staleness!)
+                    {
+                        "id": {"stationCode": st_code, "datatypeCode": "HHS", "dataTime": fresh_ts if make_stale else "2027-01-01T19:00:00"},
+                        "dataValue": -9990.0,
+                    },
+                ]
+                if include_null:
+                    rows.append({"id": {"stationCode": st_code, "datatypeCode": "HHS", "dataTime": "2027-01-01T20:00:00"}, "dataValue": 1.15})
+                if st_code in ("0024-SWRDKOCHI", "0025-SWRDKOCHI"):
+                    rows.extend([
+                        {"id": {"stationCode": st_code, "datatypeCode": "FIN", "dataTime": ts}, "dataValue": 14.2},
+                        {"id": {"stationCode": st_code, "datatypeCode": "FOU", "dataTime": ts}, "dataValue": 10.5},
+                        {"id": {"stationCode": st_code, "datatypeCode": "STR", "dataTime": ts}, "dataValue": 850.0},
+                    ])
+                return rows
+
+            # Run 1: Vandiperiyar (016) has only a 12h-old valid row + fresh -9990 sentinel -> MUST flag STALE;
+            # Madamon (038) has None at fresh_ts + valid 20:00 row; Idamalayar/Idukki have FIN/FOU/STR
+            def fake_ffs_1(url, params=None, headers=None, **kw):
+                spec = json.loads(params["specification"])
+                st_code = spec["where"]["expression"]["value"]
+                return _FakeResp(
+                    200,
+                    json_obj=make_ffs_payload(
+                        st_code,
+                        val_hhs=2.5,
+                        make_stale=(st_code == "016-SWRDKOCHI"),
+                        include_null=(st_code == "038-SWRDKOCHI"),
+                    ),
+                )
+
+            with patch.object(col.requests.Session, "get", side_effect=fake_ffs_1):
+                res1, rc1 = col.run_collection(data_dir, centroids_path=cent_path, only_ffs=True, now_utc=now1)
+
+            self.assertEqual(rc1, 0)
+            r1 = res1[0]
+            self.assertEqual(r1["source"], "cwc_ffs_periyar_pamba")
+            self.assertEqual(r1["status"], "STALE")
+            self.assertTrue(r1["is_stale"])
+            self.assertEqual(r1["stations_succeeded"], len(col.CWC_FFS_PERIYAR_PAMBA_STATIONS))
+            self.assertEqual(len(r1["stale_stations"]), 1)
+            self.assertIn("016-SWRDKOCHI", r1["stale_stations"][0])
+            snap1 = data_dir / r1["snapshot_path"]
+            rows1 = _read_gzip_csv(snap1)
+            # HZS filtered out; Null on Madamon preserved as "" (never "0"); -9990 sentinel preserved verbatim
+            self.assertTrue(all(r["datatype_code"] != "HZS" for r in rows1))
+            mad_fresh = [r for r in rows1 if r["station_code"] == "038-SWRDKOCHI" and r["data_time_ist"] == fresh_ts][0]
+            self.assertEqual(mad_fresh["value_raw"], "")
+            self.assertTrue(any(r["value_raw"] == "-9990.0" for r in rows1))
+            self.assertTrue(any(r["station_code"] == "0024-SWRDKOCHI" and r["datatype_code"] == "FIN" for r in rows1))
+
+            # Run 2: Identical payload -> STALE_UNCHANGED, 0 new records (no duplicates)
+            with patch.object(col.requests.Session, "get", side_effect=fake_ffs_1):
+                res2, rc2 = col.run_collection(data_dir, centroids_path=cent_path, only_ffs=True, now_utc=now1 + timedelta(minutes=10))
+            self.assertEqual(rc2, 0)
+            self.assertEqual(res2[0]["status"], "STALE_UNCHANGED")
+            self.assertEqual(res2[0]["new_records"], 0)
+            self.assertEqual(res2[0]["revised_records"], 0)
+
+            # Run 3: All stations fresh AND Neeleeswaram revises 2.5 -> 2.75 while Madamon fills None->1.80 -> OK with revisions!
+            def fake_ffs_rev(url, params=None, **kw):
+                st_code = json.loads(params["specification"])["where"]["expression"]["value"]
+                val = 2.75 if st_code == "012-SWRDKOCHI" else (1.80 if st_code == "038-SWRDKOCHI" else 2.5)
+                return _FakeResp(200, json_obj=make_ffs_payload(st_code, val_hhs=val, make_stale=False, include_null=False))
+
+            with patch.object(col.requests.Session, "get", side_effect=fake_ffs_rev):
+                res3, rc3 = col.run_collection(data_dir, centroids_path=cent_path, only_ffs=True, now_utc=now1 + timedelta(minutes=20))
+            self.assertEqual(rc3, 0)
+            self.assertEqual(res3[0]["status"], "OK")
+            self.assertFalse(res3[0]["is_stale"])
+            self.assertGreaterEqual(res3[0]["revised_records"], 2)
+
+            # Run 4: Partial failure -> 012-SWRDKOCHI returns 503 while 018-SWRDKOCHI gets a new reading -> FAILED rc=1, but 018 still saved!
+            newer_ts = "2027-01-01T22:00:00"
+
+            def fake_ffs_partial_fail(url, params=None, **kw):
+                st_code = json.loads(params["specification"])["where"]["expression"]["value"]
+                if st_code == "012-SWRDKOCHI":
+                    return _FakeResp(503)
+                payload = make_ffs_payload(st_code, val_hhs=(1.80 if st_code == "038-SWRDKOCHI" else 2.5))
+                if st_code == "018-SWRDKOCHI":
+                    payload.append({"id": {"stationCode": st_code, "datatypeCode": "HHS", "dataTime": newer_ts}, "dataValue": 0.44})
+                return _FakeResp(200, json_obj=payload)
+
+            with patch.object(col.requests.Session, "get", side_effect=fake_ffs_partial_fail), \
+                 patch("time.sleep", return_value=None):
+                res4, rc4 = col.run_collection(data_dir, centroids_path=cent_path, only_ffs=True, now_utc=now1 + timedelta(minutes=30))
+            self.assertEqual(rc4, 1)
+            r4 = res4[0]
+            self.assertEqual(r4["status"], "FAILED")
+            self.assertIn("012-SWRDKOCHI", r4["station_errors"])
+            self.assertEqual(r4["stations_succeeded"], len(col.CWC_FFS_PERIYAR_PAMBA_STATIONS) - 1)
+            self.assertEqual(r4["new_records"], 1)
+            self.assertIsNotNone(r4["snapshot_path"])
+            rows4 = _read_gzip_csv(data_dir / r4["snapshot_path"])
+            self.assertEqual(rows4[0]["station_code"], "018-SWRDKOCHI")
+            self.assertEqual(rows4[0]["data_time_ist"], newer_ts)
+            self.assertEqual(rows4[0]["value_raw"], "0.44")
+
 
 if __name__ == "__main__":
     unittest.main()

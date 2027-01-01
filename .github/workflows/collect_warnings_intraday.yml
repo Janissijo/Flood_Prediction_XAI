@@ -56,22 +56,32 @@ jobs:
       - name: Collect IMD district warnings and SACHET Kerala CAP alerts
         id: warn_collect
         timeout-minutes: 5
+        continue-on-error: true
         run: |
           rc=0
           python code_repo/src/collect_daily_2027.py --data-dir data_repo --only-warnings || rc=$?
           echo "warn_rc=$rc" >> "$GITHUB_OUTPUT"
 
-      - name: Commit and push warning snapshots and logs
-        if: always() && (steps.warn_collect.outcome == 'success' || steps.warn_collect.outcome == 'failure')
+      - name: Collect CWC FFS near-live Periyar & Pamba river levels
+        id: ffs_collect
+        timeout-minutes: 5
+        continue-on-error: true
+        run: |
+          rc=0
+          python code_repo/src/collect_daily_2027.py --data-dir data_repo --only-ffs || rc=$?
+          echo "ffs_rc=$rc" >> "$GITHUB_OUTPUT"
+
+      - name: Commit and push warning & FFS snapshots and logs
+        if: always() && (steps.warn_collect.outcome != 'skipped' || steps.ffs_collect.outcome != 'skipped')
         run: |
           cd data_repo
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add -A
           if git diff --cached --quiet; then
-            echo "No warning snapshot or log updates to commit."
+            echo "No warning or FFS snapshot updates to commit."
           else
-            git commit -m "chore(collect-warnings): IMD & SACHET snapshots ($(date -u +%Y-%m-%dT%H:%M:%SZ))"
+            git commit -m "chore(collect-intraday): IMD, SACHET & CWC FFS snapshots ($(date -u +%Y-%m-%dT%H:%M:%SZ))"
             for attempt in 1 2 3; do
               git pull --rebase origin HEAD && git push && break
               if [ "$attempt" -eq 3 ]; then exit 1; fi
@@ -79,8 +89,8 @@ jobs:
             done
           fi
 
-      - name: Fail job if any warning feed failed
-        if: steps.warn_collect.outputs.warn_rc != '0'
+      - name: Fail job if any warning or FFS feed failed
+        if: steps.warn_collect.outcome != 'success' || steps.warn_collect.outputs.warn_rc != '0' || steps.ffs_collect.outcome != 'success' || steps.ffs_collect.outputs.ffs_rc != '0'
         run: |
-          echo "::error::Warning collection reported failure (warn_rc=${{ steps.warn_collect.outputs.warn_rc }}). Any successful source was still preserved in data_repo."
+          echo "::error::Intraday collection reported failure (warn_rc=${{ steps.warn_collect.outputs.warn_rc }}, ffs_rc=${{ steps.ffs_collect.outputs.ffs_rc }}). Any successful source was still preserved in data_repo."
           exit 1

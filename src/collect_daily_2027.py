@@ -75,6 +75,31 @@ SACHET_CAP_XML_URL = "https://sachet.ndma.gov.in/cap_public_website/FetchXMLFile
 
 NWDP_CKAN_DATASTORE_URL = "https://nwdp.nwic.gov.in/api/3/action/datastore_search"
 
+CWC_FFS_DATA_URL = "https://ffs.india-water.gov.in/iam/api/new-entry-data/specification/"
+CWC_FFS_HEADERS = {
+    "Accept": "application/json, text/plain, */*",
+    "Referer": "https://ffs.india-water.gov.in/",
+}
+CWC_FFS_PERIYAR_PAMBA_STATIONS = [
+    {"code": "012-SWRDKOCHI", "name": "NEELEESWARAM", "basin": "Periyar", "kind": "river", "datatypes": ("HHS",)},
+    {"code": "016-SWRDKOCHI", "name": "VANDIPERIYAR", "basin": "Periyar", "kind": "river", "datatypes": ("HHS",)},
+    {"code": "011-SWRDKOCHI", "name": "ARANGALI", "basin": "Chalakudy/Periyar", "kind": "river", "datatypes": ("HHS",)},
+    {"code": "018-SWRDKOCHI", "name": "MALAKKARA", "basin": "Pamba", "kind": "river", "datatypes": ("HHS",)},
+    {"code": "038-SWRDKOCHI", "name": "MADAMON", "basin": "Pamba", "kind": "river", "datatypes": ("HHS",)},
+    {"code": "032-SWRDKOCHI", "name": "MANIKAL", "basin": "Pamba", "kind": "river", "datatypes": ("HHS",)},
+    {"code": "017-SWRDKOCHI", "name": "KALLOOPPARA", "basin": "Manimala/Pamba", "kind": "river", "datatypes": ("HHS",)},
+    {"code": "020-SWRDKOCHI", "name": "THUMPAMON", "basin": "Achankovil/Pamba", "kind": "river", "datatypes": ("HHS",)},
+    {"code": "035-SWRDKOCHI", "name": "PULLAKKAYAR", "basin": "Manimala/Pamba", "kind": "river", "datatypes": ("HHS",)},
+    {"code": "0024-SWRDKOCHI", "name": "Idukki", "basin": "Periyar", "kind": "reservoir", "datatypes": ("HHS", "FIN", "FOU", "STR")},
+    {"code": "0025-SWRDKOCHI", "name": "Idamalayar", "basin": "Periyar", "kind": "reservoir", "datatypes": ("HHS", "FIN", "FOU", "STR")},
+]
+CWC_FFS_UNIT_NOTES = {
+    "HHS": "m",
+    "FIN": "cumec",
+    "FOU": "cumec",
+    "STR": "mcm",
+}
+
 NWDP_CWC_SOURCES = [
     {
         "key": "cwc_031_rwl",
@@ -173,11 +198,13 @@ def http_get_with_retry(
     timeout: tuple[int, int] = (15, 60),
     retries: int = 3,
     backoff_sec: float = 2.0,
+    headers: dict[str, str] | None = None,
 ) -> requests.Response:
+    req_headers = {**HEADERS, **headers} if headers else HEADERS
     last_exc: Exception | None = None
     for attempt in range(retries):
         try:
-            resp = session.get(url, params=params, headers=HEADERS, timeout=timeout)
+            resp = session.get(url, params=params, headers=req_headers, timeout=timeout)
             resp.raise_for_status()
             return resp
         except Exception as exc:
@@ -1213,6 +1240,261 @@ def collect_nwdp_source(
     return rec
 
 
+def _ffs_parse_ist(raw_ts: Any) -> datetime | None:
+    s = str(raw_ts or "").strip()
+    if not s:
+        return None
+    try:
+        dt = datetime.fromisoformat(s[:-1] + "+00:00" if s.endswith("Z") else s)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=IST)
+        else:
+            dt = dt.astimezone(IST)
+        return dt
+    except ValueError:
+        return None
+
+
+def _ffs_is_valid_numeric(raw_val: Any) -> bool:
+    """Return True only if raw_val is a finite non-sentinel reading (excludes None/-9990)."""
+    if raw_val is None:
+        return False
+    try:
+        v = float(raw_val)
+    except (TypeError, ValueError):
+        return False
+    if v != v or abs(v) == float("inf"):
+        return False
+    return v > -900.0
+
+
+def _ffs_compute_since_ist(last_obs_iso: str | None, now_ist: datetime) -> datetime:
+    """Compute bounded incremental lookback window: >=now-14d and <=now-72h (with 24h overlap)."""
+    default_since = now_ist - timedelta(hours=72)
+    floor_since = now_ist - timedelta(days=14)
+    if not last_obs_iso:
+        return default_since
+    last_dt = _ffs_parse_ist(last_obs_iso)
+    if last_dt is None:
+        return default_since
+    overlap_dt = min(last_dt - timedelta(hours=24), default_since)
+    return max(overlap_dt, floor_since)
+
+
+def collect_cwc_ffs_periyar_pamba(
+    session: requests.Session,
+    data_dir: Path,
+    now_utc: datetime,
+    run_id: str,
+    latest_hashes: dict[str, str],
+    stale_hours_ffs: float = 6.0,
+) -> dict[str, Any]:
+    """Collect near-live CWC Flood Forecasting (ffs.india-water.gov.in) hourly water levels
+    (HHS only for river gauges; HHS/FIN/FOU/STR for Periyar reservoirs) for Periyar & Pamba.
+
+    Raw values and sentinels (e.g. -9990) are preserved verbatim; missing dataValue becomes "".
+    Per-station errors and lags are tracked explicitly so stale/offline gauges never look normal.
+    """
+    source = "cwc_ffs_periyar_pamba"
+    now_ist = now_utc.astimezone(IST)
+    today_ist = now_ist.strftime("%Y-%m-%d")
+    index_path = data_dir / "state" / "ffs_index_periyar_pamba.tsv.gz"
+    rec: dict[str, Any] = {
+        "run_id": run_id,
+        "fetched_at_utc": now_utc.isoformat(),
+        "fetched_at_ist": now_ist.isoformat(),
+        "source": source,
+        "status": "FAILED",
+        "new_records": 0,
+        "revised_records": 0,
+        "stations_expected": len(CWC_FFS_PERIYAR_PAMBA_STATIONS),
+        "stations_succeeded": 0,
+        "min_obs_time": None,
+        "max_obs_time": None,
+        "age_hours": None,
+        "is_stale": False,
+        "stale_reason": None,
+        "stale_stations": [],
+        "station_errors": {},
+        "per_station_latest": {},
+        "snapshot_path": None,
+        "error": None,
+    }
+
+    ffs_index = load_station_time_index(index_path)
+    pending_updates: dict[tuple[str, str], str] = {}
+    delta_rows: list[dict[str, Any]] = []
+    n_new = 0
+    n_rev = 0
+    river_latest_dts: list[datetime] = []
+    all_latest_dts: list[datetime] = []
+    stale_stations: list[str] = []
+    station_errors: dict[str, str] = {}
+    per_station_latest: dict[str, dict[str, Any]] = {}
+
+    for st_cfg in CWC_FFS_PERIYAR_PAMBA_STATIONS:
+        st_code = st_cfg["code"]
+        st_name = st_cfg["name"]
+        st_basin = st_cfg["basin"]
+        st_kind = st_cfg["kind"]
+        allowed_dtypes = set(st_cfg["datatypes"])
+        wm_key = f"ffs_last_obs:{st_code}"
+        since_dt = _ffs_compute_since_ist(latest_hashes.get(wm_key), now_ist)
+        spec = {
+            "where": {
+                "expression": {
+                    "valueIsRelationField": False,
+                    "fieldName": "id.stationCode",
+                    "operator": "eq",
+                    "value": st_code,
+                }
+            },
+            "and": {
+                "expression": {
+                    "valueIsRelationField": False,
+                    "fieldName": "id.dataTime",
+                    "operator": "gt",
+                    "value": since_dt.strftime("%Y-%m-%dT%H:%M:%S"),
+                }
+            },
+        }
+        try:
+            resp = http_get_with_retry(
+                session,
+                CWC_FFS_DATA_URL,
+                params={"specification": json.dumps(spec, separators=(",", ":"))},
+                timeout=(15, 45),
+                retries=2,
+                backoff_sec=1.5,
+                headers=CWC_FFS_HEADERS,
+            )
+            arr = resp.json()
+            if not isinstance(arr, list):
+                raise ValueError(f"Expected list from CWC FFS for {st_code}, got {type(arr).__name__}")
+        except Exception as exc:
+            station_errors[st_code] = f"{type(exc).__name__}: {exc}"
+            if st_kind == "river":
+                stale_stations.append(f"{st_code}({st_name}):fetch_error")
+            continue
+
+        rec["stations_succeeded"] += 1
+        hhs_times: list[datetime] = []
+
+        for item in arr:
+            if not isinstance(item, dict):
+                continue
+            item_id = item.get("id") if isinstance(item.get("id"), dict) else {}
+            dtype_code = str(item_id.get("datatypeCode") or "").strip().upper()
+            if dtype_code not in allowed_dtypes:
+                continue
+            dt_obj = _ffs_parse_ist(item_id.get("dataTime"))
+            if dt_obj is None:
+                continue
+            obs_iso = dt_obj.strftime("%Y-%m-%dT%H:%M:%S")
+            raw_val = item.get("dataValue")
+            val_str = "" if raw_val is None else str(raw_val)
+
+            if dtype_code == "HHS" and _ffs_is_valid_numeric(raw_val):
+                hhs_times.append(dt_obj)
+
+            idx_key = (f"{st_code}|{dtype_code}", obs_iso)
+            cur_known = pending_updates.get(idx_key, ffs_index.get(idx_key))
+            if cur_known is None:
+                change_type = "new"
+                n_new += 1
+            elif cur_known != val_str:
+                change_type = "revision"
+                n_rev += 1
+            else:
+                continue
+
+            pending_updates[idx_key] = val_str
+            delta_rows.append({
+                "station_code": st_code,
+                "station_name": st_name,
+                "basin": st_basin,
+                "kind": st_kind,
+                "datatype_code": dtype_code,
+                "data_time_ist": str(item_id.get("dataTime") or obs_iso),
+                "value_raw": val_str,
+                "unit_note": CWC_FFS_UNIT_NOTES.get(dtype_code, ""),
+                "_obs_time_iso": obs_iso,
+                "_collector_fetched_at_utc": now_utc.isoformat(),
+                "_collector_change_type": change_type,
+            })
+
+        st_latest_dt = max(hhs_times) if hhs_times else _ffs_parse_ist(latest_hashes.get(wm_key))
+        if st_latest_dt is not None:
+            latest_iso = st_latest_dt.strftime("%Y-%m-%dT%H:%M:%S")
+            latest_hashes[wm_key] = latest_iso
+            age_h = max(0.0, (now_ist - st_latest_dt).total_seconds() / 3600.0)
+            st_stale = age_h > stale_hours_ffs
+            all_latest_dts.append(st_latest_dt)
+            if st_kind == "river":
+                river_latest_dts.append(st_latest_dt)
+                if st_stale:
+                    stale_stations.append(f"{st_code}({st_name}):{latest_iso}({age_h:.1f}h)")
+            per_station_latest[st_code] = {
+                "name": st_name,
+                "kind": st_kind,
+                "latest_hhs_ist": latest_iso,
+                "age_hours": round(age_h, 2),
+                "is_stale": st_stale,
+            }
+        else:
+            if st_kind == "river":
+                stale_stations.append(f"{st_code}({st_name}):no_hhs_obs")
+            per_station_latest[st_code] = {
+                "name": st_name,
+                "kind": st_kind,
+                "latest_hhs_ist": None,
+                "age_hours": None,
+                "is_stale": True,
+            }
+
+    if delta_rows:
+        df_delta = pd.DataFrame(delta_rows)
+        snap_path = unique_path(data_dir / "snapshots" / source / today_ist, f"{source}_{run_id}", ".csv.gz")
+        csv_bytes = df_delta.to_csv(index=False).encode("utf-8")
+        with open(snap_path, "xb") as raw_fh:
+            with gzip.GzipFile(fileobj=raw_fh, mode="wb", mtime=0) as gz:
+                gz.write(csv_bytes)
+        ffs_index.update(pending_updates)
+        write_station_time_index(index_path, ffs_index)
+        rec["snapshot_path"] = str(snap_path.relative_to(data_dir)).replace("\\", "/")
+
+    ref_dts = river_latest_dts or all_latest_dts
+    if ref_dts:
+        min_dt = min(ref_dts)
+        max_dt = max(ref_dts)
+        worst_age = max(0.0, (now_ist - min_dt).total_seconds() / 3600.0)
+        rec["min_obs_time"] = min_dt.strftime("%Y-%m-%dT%H:%M:%S")
+        rec["max_obs_time"] = max_dt.strftime("%Y-%m-%dT%H:%M:%S")
+        rec["age_hours"] = round(worst_age, 2)
+
+    rec["new_records"] = len(delta_rows)
+    rec["revised_records"] = n_rev
+    rec["stale_stations"] = stale_stations
+    rec["station_errors"] = station_errors
+    rec["per_station_latest"] = per_station_latest
+
+    if stale_stations:
+        rec["is_stale"] = True
+        rec["stale_reason"] = (
+            f"{len(stale_stations)} river gauge(s) stale/missing (limit {stale_hours_ffs:.1f}h): "
+            f"{'; '.join(stale_stations[:6])}"
+        )
+
+    if station_errors:
+        rec["status"] = "FAILED"
+        rec["error"] = "; ".join(f"{k}: {v}" for k, v in sorted(station_errors.items()))
+    elif len(delta_rows) == 0:
+        rec["status"] = "STALE_UNCHANGED" if rec["is_stale"] else "UNCHANGED_SKIPPED"
+    else:
+        rec["status"] = "STALE" if rec["is_stale"] else "OK"
+    return rec
+
+
 def run_collection(
     data_dir: Path,
     centroids_path: Path = DEFAULT_CENTROIDS,
@@ -1221,8 +1503,11 @@ def run_collection(
     only_nwdp: bool = False,
     only_warnings: bool = False,
     include_warnings: bool = False,
+    only_ffs: bool = False,
+    include_ffs: bool = False,
     stale_hours_kseb: float = 36.0,
     stale_hours_imd: float = 30.0,
+    stale_hours_ffs: float = 6.0,
     now_utc: datetime | None = None,
     full_nwdp: bool = False,
     nwdp_budget_sec: float | None = 1200.0,
@@ -1233,6 +1518,8 @@ def run_collection(
         raise ValueError("Cannot specify both skip_nwdp=True and only_nwdp=True")
     if only_warnings and only_nwdp:
         raise ValueError("Cannot specify both only_warnings=True and only_nwdp=True")
+    if only_ffs and (only_nwdp or only_warnings):
+        raise ValueError("Cannot combine only_ffs=True with only_nwdp=True or only_warnings=True")
 
     now_utc = now_utc or datetime.now(timezone.utc)
     run_id = now_utc.strftime("%Y%m%dT%H%M%SZ")
@@ -1243,7 +1530,7 @@ def run_collection(
 
     results: list[dict[str, Any]] = []
     with requests.Session() as session:
-        if not only_nwdp and not only_warnings:
+        if not only_nwdp and not only_warnings and not only_ffs:
             centroids = json.loads(centroids_path.read_text(encoding="utf-8"))
             rec_fc = collect_open_meteo_forecast(session, data_dir, centroids, now_utc, run_id, latest_hashes)
             append_log_record(log_path, rec_fc)
@@ -1274,7 +1561,15 @@ def run_collection(
             save_json_dict(hashes_path, latest_hashes)
             results.append(rec_sach)
 
-        if not skip_nwdp and not only_warnings:
+        if only_ffs or include_ffs:
+            rec_ffs = collect_cwc_ffs_periyar_pamba(
+                session, data_dir, now_utc, run_id, latest_hashes, stale_hours_ffs=stale_hours_ffs,
+            )
+            append_log_record(log_path, rec_ffs)
+            save_json_dict(hashes_path, latest_hashes)
+            results.append(rec_ffs)
+
+        if not skip_nwdp and not only_warnings and not only_ffs:
             nwdp_start = time.monotonic()
             for src_cfg in NWDP_CWC_SOURCES:
                 if nwdp_budget_sec is not None:
@@ -1327,17 +1622,22 @@ def main() -> int:
     parser.add_argument("--only-nwdp", action="store_true", help="Collect NWDP CWC river feeds only.")
     parser.add_argument("--only-warnings", action="store_true", help="Collect only IMD district warnings and SACHET Kerala CAP alerts.")
     parser.add_argument("--include-warnings", action="store_true", help="Also collect IMD warnings & SACHET CAP alerts alongside daily fast feeds.")
+    parser.add_argument("--only-ffs", action="store_true", help="Collect only CWC FFS near-live Periyar/Pamba hourly readings.")
+    parser.add_argument("--include-ffs", action="store_true", help="Also collect CWC FFS near-live Periyar/Pamba hourly readings.")
     parser.add_argument("--full-nwdp", action="store_true", help="Force full NWDP CSV download instead of 14-day datastore lookback.")
     parser.add_argument("--nwdp-budget-sec", type=float, default=1200.0, help="Overall NWDP time budget in seconds (<= step timeout).")
     parser.add_argument("--nwdp-source-timeout-sec", type=float, default=480.0, help="Per-source NWDP wall-clock download limit in seconds.")
     parser.add_argument("--stale-hours-kseb", type=float, default=36.0, help="Staleness cutoff for KSEB dam readings.")
     parser.add_argument("--stale-hours-imd", type=float, default=30.0, help="Staleness cutoff for IMD warning issue time.")
+    parser.add_argument("--stale-hours-ffs", type=float, default=6.0, help="Staleness cutoff for CWC FFS river readings.")
     args = parser.parse_args()
 
     if args.skip_nwdp and args.only_nwdp:
         parser.error("--skip-nwdp and --only-nwdp cannot be used together.")
     if args.only_warnings and args.only_nwdp:
         parser.error("--only-warnings and --only-nwdp cannot be used together.")
+    if args.only_ffs and (args.only_nwdp or args.only_warnings):
+        parser.error("--only-ffs cannot be combined with --only-nwdp or --only-warnings.")
 
     results, rc = run_collection(
         data_dir=args.data_dir,
@@ -1347,8 +1647,11 @@ def main() -> int:
         only_nwdp=args.only_nwdp,
         only_warnings=args.only_warnings,
         include_warnings=args.include_warnings,
+        only_ffs=args.only_ffs,
+        include_ffs=args.include_ffs,
         stale_hours_kseb=args.stale_hours_kseb,
         stale_hours_imd=args.stale_hours_imd,
+        stale_hours_ffs=args.stale_hours_ffs,
         full_nwdp=args.full_nwdp,
         nwdp_budget_sec=args.nwdp_budget_sec,
         nwdp_source_timeout_sec=args.nwdp_source_timeout_sec,
