@@ -112,8 +112,12 @@ class TestStage4HourlyAndUIHelpers(unittest.TestCase):
                     {"seg_id": "s2", "order": 1, "lat": 10.6, "lon": 71.2, "kind": "Forecast Track"},
                 ],
             }],
-            radar_tile_url="https://tilecache.rainviewer.com/v2/radar/sample/256/{z}/{x}/{y}/2/1_1.png",
-            wind_note="Wind 12.4 km/h · MSLP 1009 hPa (display only)",
+            radar_frames=[
+                {"url": "https://tilecache.rainviewer.com/v2/radar/f1/256/{z}/{x}/{y}/2/1_1.png", "label": "16:40 IST"},
+                {"url": "https://tilecache.rainviewer.com/v2/radar/f2/256/{z}/{x}/{y}/2/1_1.png", "label": "16:50 IST"},
+            ],
+            include_gibs=True,
+            wind_note="Cloud 45% · 0.0 mm/h · Wind 12.4 km/h · MSLP 1009 hPa (display only)",
         )
         self.assertNotIn("cartocdn", l_html)
         self.assertIn("arcgisonline.com", l_html)
@@ -121,7 +125,10 @@ class TestStage4HourlyAndUIHelpers(unittest.TestCase):
         self.assertIn("Kerala + Seas", l_html)
         self.assertIn("Cyclone View", l_html)
         self.assertIn("TEST_CYCLONE", l_html)
-        self.assertIn("Live Rain Radar (RainViewer)", l_html)
+        self.assertIn("Live Rain Radar Loop (RainViewer)", l_html)
+        self.assertIn("NASA GPM Rain Rate (IMERG)", l_html)
+        self.assertIn("NASA Cloud Satellite (VIIRS)", l_html)
+        self.assertIn("16:50 IST", l_html)
         self.assertIn("Wind 12.4 km/h", l_html)
         self.assertIn("L.map", l_html)
         self.assertIn("MALAKKARA", l_html)
@@ -213,8 +220,11 @@ class TestAppStage4AppTest(unittest.TestCase):
                 return self._payload
 
         def mock_requests_get(url, params=None, headers=None, timeout=12):
+            if "api.open-meteo.com" in url and "cloud_cover" in url:
+                hrs = [now_ist.strftime("%Y-%m-%dT%H:00")]
+                return _MockReqResp(200, {"hourly": {"time": hrs, "cloud_cover": [65.0], "cloud_cover_low": [40.0], "cloud_cover_mid": [20.0], "cloud_cover_high": [10.0], "precipitation": [1.8], "cape": [320.0]}})
             if "rainviewer.com" in url:
-                return _MockReqResp(200, {"host": "https://tilecache.rainviewer.com", "radar": {"past": [{"path": "/v2/radar/mock"}]}})
+                return _MockReqResp(200, {"host": "https://tilecache.rainviewer.com", "radar": {"past": [{"time": 1798801200, "path": "/v2/radar/mock1"}, {"time": 1798801800, "path": "/v2/radar/mock2"}]}})
             if "gdacs.org" in url:
                 return _MockReqResp(204, None)
             if "ffs.india-water.gov.in" in url:

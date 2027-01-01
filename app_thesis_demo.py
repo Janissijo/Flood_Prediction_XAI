@@ -430,21 +430,61 @@ def fetch_live_feeds(centroids_json: str):
 
 @st.cache_data(ttl=600)
 def fetch_live_rainviewer_radar():
-    """Fetch latest RainViewer public precipitation radar tile template (display-only, no key)."""
+    """Fetch timestamped RainViewer radar frames (last ~2h, 10-min steps, no key)."""
     try:
         r = requests.get("https://api.rainviewer.com/public/weather-maps.json", timeout=6)
         if r.status_code != 200:
-            return None
+            return []
         j = r.json()
         past = (j.get("radar") or {}).get("past") or []
         host = j.get("host") or ""
-        if host and past:
-            path = past[-1].get("path") or ""
-            if path:
-                return f"{host}{path}/256/{{z}}/{{x}}/{{y}}/2/1_1.png"
+        frames = []
+        ist_tz = timezone(timedelta(hours=5, minutes=30))
+        for item in past[-13:]:
+            path = item.get("path") or ""
+            ts_unix = item.get("time")
+            if host and path:
+                lbl = datetime.fromtimestamp(int(ts_unix), tz=ist_tz).strftime("%H:%M IST") if ts_unix else "Radar"
+                frames.append({"url": f"{host}{path}/256/{{z}}/{{x}}/{{y}}/2/1_1.png", "label": lbl})
+        return frames
     except Exception:
-        pass
-    return None
+        return []
+
+
+@st.cache_data(ttl=900)
+def fetch_live_cloud_profile(lat: float, lon: float):
+    """Fetch hourly cloud cover (low/mid/high), rain rate (mm/hr), and CAPE for one district centroid."""
+    try:
+        u = (
+            f"https://api.open-meteo.com/v1/forecast?latitude={lat}&longitude={lon}"
+            "&past_days=1&forecast_days=2"
+            "&hourly=cloud_cover,cloud_cover_low,cloud_cover_mid,cloud_cover_high,precipitation,cape"
+            "&timezone=Asia/Kolkata"
+        )
+        r = requests.get(u, headers={"User-Agent": "Mozilla/5.0"}, timeout=10)
+        if r.status_code != 200:
+            return pd.DataFrame()
+        hr = r.json().get("hourly") or {}
+        df_c = pd.DataFrame({
+            "dt_str": hr.get("time", []),
+            "cloud_pct": pd.to_numeric(hr.get("cloud_cover", []), errors="coerce"),
+            "cloud_low_pct": pd.to_numeric(hr.get("cloud_cover_low", []), errors="coerce"),
+            "cloud_mid_pct": pd.to_numeric(hr.get("cloud_cover_mid", []), errors="coerce"),
+            "cloud_high_pct": pd.to_numeric(hr.get("cloud_cover_high", []), errors="coerce"),
+            "rain_mm_hr": pd.to_numeric(hr.get("precipitation", []), errors="coerce"),
+            "cape_jkg": pd.to_numeric(hr.get("cape", []), errors="coerce"),
+        })
+        if len(df_c):
+            df_c["dt"] = pd.to_datetime(df_c["dt_str"], errors="coerce")
+            df_c = df_c.dropna(subset=["dt"])
+            df_c["intensity"] = np.select(
+                [df_c["rain_mm_hr"] >= 35.5, df_c["rain_mm_hr"] >= 7.6, df_c["rain_mm_hr"] >= 2.5, df_c["rain_mm_hr"] > 0.0],
+                ["Very Heavy (>35.5mm/h)", "Heavy (7.6-35.5)", "Moderate (2.5-7.5)", "Light (<2.5)"],
+                default="Dry (0 mm/h)",
+            )
+        return df_c
+    except Exception:
+        return pd.DataFrame()
 
 
 @st.cache_data(ttl=600)
@@ -987,7 +1027,8 @@ with ctrl_c3:
 
 # Gather Live or Replay state
 gdacs_info = fetch_gdacs_nio_cyclones() if is_live else {"status": "none", "checked_ist": "Replay", "storms": []}
-radar_tile_url = fetch_live_rainviewer_radar() if is_live else None
+radar_frames = fetch_live_rainviewer_radar() if is_live else []
+cloud_df = fetch_live_cloud_profile(float(centroids[sel_dist]["lat"]), float(centroids[sel_dist]["lon"])) if is_live else pd.DataFrame()
 if is_live:
     with st.spinner("Fetching Open-Meteo hourly/daily rain, CWC FFS Periyar/Pamba gauges & KSEB dams..."):
         om_res, om_err, pr_res, pp_om_res, dam_live, dam_src, dists_sorted = fetch_live_feeds(json.dumps(centroids, sort_keys=True))
@@ -1144,16 +1185,25 @@ with tab_ops:
         l_feats = lsgd_by_dist.get(sel_dist, [])
         d_prof = dist_profiles.get(sel_dist, {})
         wind_note = ""
+        cur_cloud_row = None
         if is_live:
             ws = row_sel.get("wind_speed_10m", np.nan)
             wg = row_sel.get("wind_gusts_10m", np.nan)
             pm = row_sel.get("pressure_msl", np.nan)
-            if pd.notna(ws) or pd.notna(pm):
-                parts_w = []
-                if pd.notna(ws):
-                    parts_w.append(f"Wind {ws:.1f} km/h" + (f" (gust {wg:.1f})" if pd.notna(wg) else ""))
-                if pd.notna(pm):
-                    parts_w.append(f"MSLP {pm:.0f} hPa")
+            if len(cloud_df):
+                now_h = pd.Timestamp(datetime.now(timezone(timedelta(hours=5, minutes=30))).replace(tzinfo=None)).floor("h")
+                sub_c = cloud_df[cloud_df["dt"] <= now_h]
+                cur_cloud_row = sub_c.iloc[-1] if len(sub_c) else cloud_df.iloc[0]
+            parts_w = []
+            if cur_cloud_row is not None and pd.notna(cur_cloud_row.get("cloud_pct")):
+                parts_w.append(f"Cloud {cur_cloud_row['cloud_pct']:.0f}%")
+                if pd.notna(cur_cloud_row.get("rain_mm_hr")):
+                    parts_w.append(f"{cur_cloud_row['rain_mm_hr']:.1f} mm/h")
+            if pd.notna(ws):
+                parts_w.append(f"Wind {ws:.1f} km/h" + (f" (gust {wg:.1f})" if pd.notna(wg) else ""))
+            if pd.notna(pm):
+                parts_w.append(f"MSLP {pm:.0f} hPa")
+            if parts_w:
                 wind_note = " · ".join(parts_w) + " (display only)"
         leaflet_html = build_district_leaflet_html(
             sel_dist=sel_dist,
@@ -1168,7 +1218,8 @@ with tab_ops:
             dist_prof=d_prof,
             all_dist_fc=geojson_dist,
             gdacs_storms=gdacs_info.get("storms", []),
-            radar_tile_url=radar_tile_url,
+            radar_frames=radar_frames,
+            include_gibs=is_live,
             wind_note=wind_note,
         )
         render_iframe_safe(leaflet_html, height=460)
@@ -1192,17 +1243,42 @@ with tab_ops:
             })
             st.dataframe(tbl_df, hide_index=True, height=230, width="stretch")
 
-        with st.expander("Cyclone, Wind & Radar Awareness (GDACS + Open-Meteo — Display Only)", expanded=(gdacs_info.get("status") == "active")):
+        with st.expander("Live Cloud, Rain Intensity & Cyclone Awareness (Display Only)", expanded=(gdacs_info.get("status") == "active" or (cur_cloud_row is not None and pd.notna(cur_cloud_row.get("rain_mm_hr")) and float(cur_cloud_row["rain_mm_hr"]) >= 2.5))):
             if is_live:
                 ws = row_sel.get("wind_speed_10m", np.nan)
                 wg = row_sel.get("wind_gusts_10m", np.nan)
                 wd = row_sel.get("wind_direction_10m", np.nan)
                 pm = row_sel.get("pressure_msl", np.nan)
                 wc1, wc2 = st.columns(2)
-                wc1.metric("Wind (10m)", f"{ws:.1f} km/h" if pd.notna(ws) else "N/A", f"Bearing {wd:.0f}°" if pd.notna(wd) else None)
-                wc2.metric("Wind Gusts", f"{wg:.1f} km/h" if pd.notna(wg) else "N/A", f"Pressure {pm:.0f} hPa" if pd.notna(pm) else None)
+                if cur_cloud_row is not None:
+                    cld_tot = cur_cloud_row["cloud_pct"]
+                    cld_split = f"L:{cur_cloud_row['cloud_low_pct']:.0f}% M:{cur_cloud_row['cloud_mid_pct']:.0f}% H:{cur_cloud_row['cloud_high_pct']:.0f}%"
+                    cape_v = cur_cloud_row["cape_jkg"]
+                    wc1.metric("Cloud Cover & Rain Rate", f"{cld_tot:.0f}% · {cur_cloud_row['rain_mm_hr']:.1f} mm/h", f"{cld_split} | CAPE {cape_v:.0f} J/kg")
+                else:
+                    wc1.metric("Cloud Cover & Rain Rate", "N/A")
+                wc2.metric("Wind & Pressure", f"{ws:.1f} km/h · {pm:.0f} hPa" if (pd.notna(ws) and pd.notna(pm)) else "N/A", f"Gusts {wg:.1f} km/h · {wd:.0f}°" if (pd.notna(wg) and pd.notna(wd)) else None)
+                if len(cloud_df):
+                    base_c = alt.Chart(cloud_df).encode(x=alt.X("dt:T", title="Time (IST, -24h to +48h)", axis=alt.Axis(format="%d %b %H:%M")))
+                    rain_bars = base_c.mark_bar(opacity=0.82).encode(
+                        y=alt.Y("rain_mm_hr:Q", title="Rain Rate (mm/h)"),
+                        color=alt.Color(
+                            "intensity:N",
+                            scale=alt.Scale(
+                                domain=["Dry (0 mm/h)", "Light (<2.5)", "Moderate (2.5-7.5)", "Heavy (7.6-35.5)", "Very Heavy (>35.5mm/h)"],
+                                range=["#475569", "#60A5FA", "#22C55E", "#F59E0B", "#DC2626"],
+                            ),
+                            legend=alt.Legend(orient="bottom", columns=3, title="IMD Hourly Intensity"),
+                        ),
+                        tooltip=[alt.Tooltip("dt_str:N", title="Time"), alt.Tooltip("rain_mm_hr:Q", title="Rain mm/h", format=".1f"), alt.Tooltip("cloud_pct:Q", title="Cloud %", format=".0f"), alt.Tooltip("cape_jkg:Q", title="CAPE J/kg", format=".0f")],
+                    )
+                    cloud_line = base_c.mark_line(color="#CBD5E1", strokeDash=[4, 3], strokeWidth=1.8).encode(
+                        y=alt.Y("cloud_pct:Q", title="Cloud Cover (%)"),
+                    )
+                    st.altair_chart(alt.layer(rain_bars, cloud_line).resolve_scale(y="independent").properties(height=210, title=f"{sel_dist}: Hourly Rain Intensity (mm/h) & Cloud Cover (%)"), width="stretch")
+                st.caption("Map layers include animated **RainViewer Radar (last 2h)** plus toggleable **NASA GPM Rain Rate (IMERG)** & **NASA VIIRS Cloud Satellite** inside the map layer menu.")
             if gdacs_info["status"] == "none":
-                st.info(f"No active North Indian Ocean cyclone reported by GDACS. Checked: `{gdacs_info['checked_ist']}` (Display-only: use 'Kerala + Seas' on the map to monitor incoming RainViewer radar & wind).")
+                st.info(f"No active North Indian Ocean cyclone reported by GDACS. Checked: `{gdacs_info['checked_ist']}` (Display-only: switch to 'Kerala + Seas' on the map to watch approaching radar & clouds).")
             elif gdacs_info["status"] == "unavailable":
                 st.warning(f"GDACS cyclone feed unavailable ({gdacs_info.get('error', '')}). Checked: `{gdacs_info['checked_ist']}`.")
             else:

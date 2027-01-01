@@ -661,13 +661,16 @@ def build_district_leaflet_html(
     all_dist_fc: dict | None = None,
     gdacs_storms: list[dict] | None = None,
     radar_tile_url: str | None = None,
+    radar_frames: list[dict] | None = None,
+    include_gibs: bool = False,
     wind_note: str | None = None,
 ) -> str:
     """Build standalone interactive Leaflet map HTML for st.iframe (zero new pip packages).
 
     Bounded to Kerala + North Indian Ocean approach corridor (-2..32N, 44..102E) so
-    officers can inspect sub-district exposure or zoom out to track incoming GDACS
-    cyclones, live RainViewer radar, and surface wind/pressure (display-only context).
+    officers can inspect sub-district exposure or zoom out to monitor animated RainViewer
+    rain radar intensity, NASA VIIRS cloud / GPM IMERG satellite layers, GDACS cyclone tracks,
+    and surface wind/pressure (display-only context).
     """
     prof = dist_prof or {}
     r24_med = prof.get("median_24h_rain_surge_mm")
@@ -693,6 +696,10 @@ def build_district_leaflet_html(
             "track_points": s.get("track_points", []),
         })
 
+    frames_clean = list(radar_frames or [])
+    if (not frames_clean) and radar_tile_url:
+        frames_clean = [{"url": radar_tile_url, "label": "Latest Radar"}]
+
     safe_meta = {
         "district": sel_dist,
         "tier": dist_tier,
@@ -701,7 +708,8 @@ def build_district_leaflet_html(
         "gauges": gauge_pts,
         "dams": dam_pts,
         "storms": storms_clean,
-        "radar_url": radar_tile_url,
+        "radar_frames": frames_clean,
+        "include_gibs": bool(include_gibs),
         "wind_note": wind_note or "",
     }
 
@@ -727,6 +735,18 @@ def build_district_leaflet_html(
   }}
   .view-btn:hover {{ background: #1E293B; }}
   .view-btn.storm {{ background: #B91C1C; border-color: #FCA5A5; }}
+  .radar-box {{
+    background: rgba(15,23,42,0.92); color: #F8FAFC; padding: 6px 9px; border-radius: 6px;
+    border: 1px solid #334155; font-size: 11px; min-width: 205px;
+  }}
+  .radar-row {{ display: flex; align-items: center; gap: 6px; }}
+  .radar-legend {{
+    height: 6px; border-radius: 3px; margin-top: 4px;
+    background: linear-gradient(90deg, #60A5FA 0%, #22C55E 35%, #FACC15 65%, #EF4444 85%, #A855F7 100%);
+  }}
+  .radar-labels {{
+    display: flex; justify-content: space-between; font-size: 9.5px; color: #CBD5E1; margin-top: 2px;
+  }}
 </style>
 </head>
 <body>
@@ -872,14 +892,72 @@ const overlays = {{
   'GDACS Cyclones & Tracks': cycloneGroup,
 }};
 
-if (META.radar_url) {{
-  const radarLayer = L.tileLayer(META.radar_url, {{
-    opacity: 0.55,
-    maxNativeZoom: 7,
-    maxZoom: 17,
-    attribution: 'Rain Radar &copy; RainViewer (Display-Only)'
-  }}).addTo(map);
-  overlays['Live Rain Radar (RainViewer)'] = radarLayer;
+if (META.include_gibs) {{
+  const gibsRain = L.tileLayer('https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/IMERG_Precipitation_Rate/default/default/GoogleMapsCompatible_Level6/{{z}}/{{y}}/{{x}}.png', {{
+    opacity: 0.60, maxNativeZoom: 6, maxZoom: 17,
+    attribution: 'Rain Rate &copy; NASA GPM IMERG'
+  }});
+  const gibsCloud = L.tileLayer('https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/VIIRS_SNPP_CorrectedReflectance_TrueColor/default/default/GoogleMapsCompatible_Level9/{{z}}/{{y}}/{{x}}.jpg', {{
+    opacity: 0.65, maxNativeZoom: 9, maxZoom: 17,
+    attribution: 'Cloud Satellite &copy; NASA VIIRS SNPP'
+  }});
+  overlays['NASA GPM Rain Rate (IMERG)'] = gibsRain;
+  overlays['NASA Cloud Satellite (VIIRS)'] = gibsCloud;
+}}
+
+const radarFrames = META.radar_frames || [];
+if (radarFrames.length > 0) {{
+  const radarGroup = L.layerGroup().addTo(map);
+  const radarLayers = radarFrames.map((fr, idx) => L.tileLayer(fr.url, {{
+    opacity: idx === radarFrames.length - 1 ? 0.62 : 0.0,
+    maxNativeZoom: 7, maxZoom: 17,
+    attribution: 'Rain Radar &copy; RainViewer'
+  }}).addTo(radarGroup));
+  overlays['Live Rain Radar Loop (RainViewer)'] = radarGroup;
+
+  let curIdx = radarLayers.length - 1;
+  let playing = false;
+  let timerId = null;
+
+  const rCtrl = L.control({{ position: 'bottomright' }});
+  rCtrl.onAdd = () => {{
+    const box = L.DomUtil.create('div', 'radar-box');
+    L.DomEvent.disableClickPropagation(box);
+    box.innerHTML = `<div class="radar-row">` +
+      `<button type="button" id="rv-play" class="view-btn" style="padding:2px 7px;">Play</button>` +
+      `<input id="rv-rng" type="range" min="0" max="${{radarLayers.length - 1}}" value="${{curIdx}}" style="width:95px;" />` +
+      `<span id="rv-ts" style="font-weight:700;">${{esc(radarFrames[curIdx].label || 'Latest')}}</span>` +
+      `</div>` +
+      `<div class="radar-legend"></div>` +
+      `<div class="radar-labels"><span>Light</span><span>Mod</span><span>Heavy</span><span>Extreme dBZ</span></div>`;
+    return box;
+  }};
+  rCtrl.addTo(map);
+
+  const showFrame = (nextIdx) => {{
+    curIdx = (nextIdx + radarLayers.length) % radarLayers.length;
+    radarLayers.forEach((ly, i) => ly.setOpacity(i === curIdx ? 0.62 : 0.0));
+    const tsEl = document.getElementById('rv-ts');
+    const rgEl = document.getElementById('rv-rng');
+    if (tsEl) tsEl.textContent = radarFrames[curIdx].label || 'Radar';
+    if (rgEl) rgEl.value = String(curIdx);
+  }};
+
+  setTimeout(() => {{
+    const btn = document.getElementById('rv-play');
+    const rng = document.getElementById('rv-rng');
+    if (rng) rng.addEventListener('input', e => showFrame(parseInt(e.target.value, 10) || 0));
+    if (btn) btn.addEventListener('click', () => {{
+      playing = !playing;
+      btn.textContent = playing ? 'Pause' : 'Play';
+      if (playing) {{
+        timerId = setInterval(() => showFrame(curIdx + 1), 750);
+      }} else if (timerId) {{
+        clearInterval(timerId);
+        timerId = null;
+      }}
+    }});
+  }}, 50);
 }}
 
 L.control.layers({{
